@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, fileUrl, type ItemState, type RunItem } from "../api/client";
 import Artifacts from "../components/Artifacts";
+import { Kpi, Kpis } from "../components/Kpi";
 import Leftovers from "../components/Leftovers";
 import LogViewer from "../components/LogViewer";
 import TileGrid from "../components/TileGrid";
@@ -165,18 +166,27 @@ export default function RunDetail() {
         </div>
       </div>
 
+      <Kpis>
+        <Kpi label="Status" small value={<RunBadge status={run.status} />}
+          detail={live && run.phase ? `phase: ${PHASE[run.phase] ?? run.phase}` : `started ${fmtTime(run.started_at)}`} />
+        <Kpi label="Completed" value={`${completed} / ${total}`} tone={!live && total && completed === total ? "ok" : undefined}
+          detail={`${Math.round(pct)}% done${counts.skipped ? ` · ${counts.skipped} skipped` : ""}`} />
+        <Kpi label="Failed" value={failed} tone={failed ? "fail" : undefined}
+          detail={stopped ? `${stopped} cancelled / not started` : failed ? "see the Problems filter" : "none"} />
+        <Kpi label={live ? "Running now" : "OK"} tone={live ? "accent" : counts.ok ? "ok" : undefined}
+          value={live ? (counts.running ?? 0) + (counts.checking ?? 0) : counts.ok ?? 0}
+          detail={live ? `${counts.pending ?? 0} pending` : `of ${total} PDBs`} />
+        <Kpi label="Elapsed" value={fmtDuration(elapsed)} detail={run.ended_at ? `ended ${fmtTime(run.ended_at)}` : live ? "still running" : ""} />
+      </Kpis>
+
       <div className="runbar card">
-        <RunBadge status={run.status} />
         {live && run.phase && <span className="phase">phase: {PHASE[run.phase] ?? run.phase}</span>}
-        <span>{completed} / {total} completed</span>
-        <span className={failed ? "text-fail" : "muted"}>{failed} failed</span>
         {stopped > 0 && (
           <span className="text-warn">
             {[counts.cancelled ? `${counts.cancelled} cancelled` : "", counts.not_started ? `${counts.not_started} not started` : ""]
               .filter(Boolean).join(" · ")}
           </span>
         )}
-        <span className="muted">elapsed {fmtDuration(elapsed)}</span>
         <span className="muted">started {fmtTime(run.started_at)}</span>
         <span className="muted mono small" title="Run directory">{run.run_dir}</span>
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}

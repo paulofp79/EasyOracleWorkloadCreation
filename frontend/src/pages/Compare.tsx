@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, fileUrl, type CompareCell, type Comparison, type ReportFormat, type RunStatus } from "../api/client";
+import { Delta, Kpi, Kpis } from "../components/Kpi";
 import { fmtTime, ItemBadge, RunBadge } from "../components/states";
 import type { ItemState } from "../api/client";
 
@@ -134,6 +135,25 @@ function SwingbenchReports({ a, b, sb }: { a: string; b: string; sb: Comparison[
   );
 }
 
+function CompareKpis({ metrics }: { metrics: Comparison["metrics"] }) {
+  const m = Object.fromEntries(metrics.map((x) => [x.key, x])) as Record<string, { a: unknown; b: unknown }>;
+  const n = (k: string, side: "a" | "b") => (typeof m[k]?.[side] === "number" ? (m[k][side] as number) : null);
+  const fmt = (v: number | null) => (v == null ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: 1 }));
+  const tile = (k: string, label: string, lowerIsBetter = false) => (
+    <Kpi key={k} label={`${label}  A → B`} value={`${fmt(n(k, "a"))} → ${fmt(n(k, "b"))}`} small
+      detail={<Delta a={n(k, "a")} b={n(k, "b")} lowerIsBetter={lowerIsBetter} pct={!lowerIsBetter} />} />
+  );
+  return (
+    <Kpis>
+      {tile("tps_total", "TPS, all PDBs")}
+      {tile("txns_completed", "Completed transactions")}
+      {tile("txns_failed", "Failed transactions", true)}
+      {tile("sessions", "Sessions")}
+      {tile("failed", "Exited non-zero", true)}
+    </Kpis>
+  );
+}
+
 export default function Compare() {
   const [sp] = useSearchParams();
   const a = sp.get("a") ?? "", b = sp.get("b") ?? "";
@@ -156,6 +176,7 @@ export default function Compare() {
           </section>
         ))}
       </div>
+      <CompareKpis metrics={data.metrics} />
       <p className="muted small">
         Outcome and per-PDB rows use exit codes, durations and error lines from the charbench logs, plus TPS and
         transaction counts from the Overview of each Swingbench result file when it can be read. For response times
@@ -167,11 +188,11 @@ export default function Compare() {
           <h2>Outcome</h2>
         </div>
         <table className="grid-table dense">
-          <thead><tr><th>Metric</th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+          <thead><tr><th>Metric</th><th className="num">A</th><th className="num">B</th><th className="num">B − A</th></tr></thead>
           <tbody>
             {data.metrics.map((m) => (
-              <tr key={m.key}><td>{m.label}</td><td className="mono">{show(m.a)}</td><td className="mono">{show(m.b)}</td>
-                <td className="mono">{delta(m.a, m.b)}</td></tr>
+              <tr key={m.key}><td>{m.label}</td><td className="num">{show(m.a)}</td><td className="num">{show(m.b)}</td>
+                <td className="num">{delta(m.a, m.b)}</td></tr>
             ))}
           </tbody>
         </table>
@@ -202,11 +223,11 @@ export default function Compare() {
         </div>
         {pdbs.length === 0 ? <p className="muted">Every PDB had the same outcome in both runs.</p> : (
           <table className="grid-table dense">
-            <thead><tr><th>PDB</th><th>A</th><th>B</th><th>TPS B − A</th></tr></thead>
+            <thead><tr><th>PDB</th><th>A</th><th>B</th><th className="num">TPS B − A</th></tr></thead>
             <tbody>
               {pdbs.map((p) => (
                 <tr key={p.pdb}><td className="mono">{p.pdb}</td><td><Cell c={p.a} /></td><td><Cell c={p.b} /></td>
-                  <td className="mono small">{tpsChange(p.a, p.b)}</td></tr>
+                  <td className="num">{tpsChange(p.a, p.b)}</td></tr>
               ))}
             </tbody>
           </table>

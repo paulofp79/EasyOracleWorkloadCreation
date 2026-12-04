@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
+import { Kpi, Kpis } from "../components/Kpi";
 import StatusBadge from "../components/StatusBadge";
 import { fmtDuration, fmtTime, RUN_TYPE_LABEL, RunBadge, secondsBetween } from "../components/states";
 import { useEnvCheck } from "./Environment";
@@ -19,9 +20,32 @@ export default function Dashboard() {
   env.data?.checks.forEach((c) => counts[c.status]++);
   const first = p ? pdbName(String(p.prefix), Number(p.workload_first)) : "";
 
+  const last = recent.data?.[0];
+  const envTone = env.data ? ({ pass: "ok", warn: "warn", fail: "fail", skip: undefined } as const)[env.data.status] : undefined;
+  const running = active.data?.runs ?? [];
+  const busyPdbs = running.reduce((n, r) => n + (r.counts.running ?? 0) + (r.counts.checking ?? 0), 0);
+
   return (
     <>
       <h1>Dashboard</h1>
+      <Kpis>
+        <Kpi label="Environment" tone={envTone}
+          value={env.data ? ({ pass: "Ready", warn: "Warnings", fail: "Problems", skip: "Not checked" } as const)[env.data.status] : "…"}
+          detail={env.data ? `${counts.pass} passed · ${counts.warn} warn · ${counts.fail} failed` : env.error ? "check failed" : "checking…"} />
+        <Kpi label="Active runs" tone={running.length ? "accent" : undefined}
+          value={active.data ? `${running.length}` : "…"}
+          detail={active.data ? `of max ${active.data.max_runs}${busyPdbs ? ` · ${busyPdbs} PDBs busy` : ""}` : ""} />
+        <Kpi label="PDBs in workload range"
+          value={p ? Number(p.workload_last) - Number(p.workload_first) + 1 : "…"}
+          detail={p ? `${first} … ${pdbName(String(p.prefix), Number(p.workload_last))}` : ""} />
+        <Kpi label="Sessions per workload"
+          value={p ? (Number(p.workload_last) - Number(p.workload_first) + 1) * Number(p.users) : "…"}
+          detail={p ? `${String(p.users)} users per PDB · runtime ${String(p.runtime)}` : ""} />
+        <Kpi label="Last run" small
+          tone={last ? (last.status === "ok" ? "ok" : ["failed", "interrupted", "blocked"].includes(last.status) ? "fail" : undefined) : undefined}
+          value={last ? <Link to={`/runs/${last.id}`} style={{ color: "inherit" }}>{RUN_TYPE_LABEL[last.type] ?? last.type} · {last.status}</Link> : recent.data ? "none yet" : "…"}
+          detail={last ? fmtTime(last.started_at) : ""} />
+      </Kpis>
       <div className="cards">
         <section className="card">
           <h2>Environment</h2>

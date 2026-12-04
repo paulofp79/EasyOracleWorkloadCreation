@@ -1,3 +1,4 @@
+import Logo from "../components/Logo";
 import { useState } from "react";
 import { api } from "../api/client";
 
@@ -23,7 +24,7 @@ export default function Login({ onDone, tls }: { onDone: () => void; tls: boolea
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <h1>PDB Orchestrator</h1>
+        <div className="brand"><Logo size={26} /><span className="name">PDB Orchestrator</span></div>
         <p className="muted small">Sign in to manage PDBs and Swingbench workloads on this server.</p>
         <div className="field">
           <label htmlFor="login-user">User</label>

@@ -27,6 +27,7 @@ export default function Artifacts({ runId, live }: { runId: string; live: boolea
     refetchInterval: live ? 10_000 : false });
   const summary = data?.files.filter((f) => f.kind === "summary") ?? [];
   const results = data?.files.filter((f) => f.kind === "results") ?? [];
+  const reports = data?.files.filter((f) => f.kind === "report") ?? [];
   const logs = data?.files.filter((f) => f.kind === "log") ?? [];
   return (
     <section className="card" style={{ marginTop: "1rem" }}>
@@ -45,6 +46,9 @@ export default function Artifacts({ runId, live }: { runId: string; live: boolea
           <FileList runId={runId} files={summary} />
           {results.length > 0 && (
             <details><summary>Swingbench result files ({results.length})</summary><FileList runId={runId} files={results} /></details>
+          )}
+          {reports.length > 0 && (
+            <details><summary>Comparison reports ({reports.length})</summary><FileList runId={runId} files={reports} /></details>
           )}
           {logs.length > 0 && (
             <details><summary>Logs ({logs.length})</summary><FileList runId={runId} files={logs} /></details>

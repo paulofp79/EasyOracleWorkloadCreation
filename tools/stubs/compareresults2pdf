@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Simulated Swingbench compareresults2pdf: compareresults2pdf -f a.xml,b.xml
+
+Writes results_comparison.pdf in the current directory and prints "PDF written to: <path>",
+like the real tool. --ids/--list (results stored in the database) are not simulated.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _sbreport as sb  # noqa: E402
+
+
+def main():
+    files = sb.files_from_argv(sys.argv[1:])
+    out = os.path.abspath("results_comparison.pdf")
+    with open(out, "wb") as fh:
+        fh.write(sb.minimal_pdf(["Swingbench results comparison (simulated)", ""] + sb.table(files)))
+    print("PDF written to: %s" % out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

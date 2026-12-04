@@ -127,6 +127,55 @@ def compare(request: Request, a: str, b: str):
     return compare_runs(manager(request).run_view(a), d.get_items(a), manager(request).run_view(b), d.get_items(b))
 
 
+class ReportIn(BaseModel):
+    a: str
+    b: str
+    pdbs: list[str]
+    format: str = "pdf"
+
+
+@router.post("/compare/report")
+async def compare_report(body: ReportIn, request: Request):
+    """Swingbench comparison report (compareresults2pdf or results2txt) of run A and run B, per PDB,
+    from the <PDB>-results.xml files the two runs wrote."""
+    from ..ops import sbresults
+    from ..engine.runner import ToolNotFound
+
+    d = db(request)
+    ra, rb = d.get_run(body.a), d.get_run(body.b)
+    if ra is None or rb is None:
+        raise HTTPException(404, "run not found")
+    if ra["type"] != "workload" or rb["type"] != "workload":
+        raise v.ValidationError({"b": "both runs must be workload runs"})
+    if body.a == body.b:
+        raise v.ValidationError({"b": "pick two different runs"})
+    for r in (ra, rb):
+        if r["status"] == "running":
+            raise v.ValidationError({"b": f"run {r['id']} is still in progress"})
+        if not r["run_dir"] or not Path(r["run_dir"]).is_dir():
+            raise HTTPException(404, f"the directory of run {r['id']} no longer exists")
+    if body.format not in sbresults.REPORT_TOOLS:
+        raise v.ValidationError({"format": f"must be one of {', '.join(sbresults.REPORT_TOOLS)}"})
+    pdbs = list(dict.fromkeys(body.pdbs))
+    if not pdbs:
+        raise v.ValidationError({"pdbs": "pick at least one PDB"})
+    if len(pdbs) > sbresults.MAX_REPORT_PDBS:
+        raise v.ValidationError({"pdbs": f"at most {sbresults.MAX_REPORT_PDBS} PDBs per report request"})
+    in_both = {it["pdb"] for it in d.get_items(body.a)} & {it["pdb"] for it in d.get_items(body.b)}
+    usable = set(sbresults.common_result_pdbs(ra, rb, sorted(in_both)))
+    missing = [p for p in pdbs if p not in usable]
+    if missing:
+        raise v.ValidationError({"pdbs": "no Swingbench result file in both runs for " + ", ".join(missing[:10])})
+    try:
+        result = await sbresults.make_reports(settings(request), ra, rb, pdbs, body.format)
+    except ToolNotFound as exc:
+        raise HTTPException(424, str(exc)) from exc
+    d.audit(actor(request), "compare_report", body.b,
+            {"a": body.a, "b": body.b, "format": body.format, "pdbs": pdbs,
+             "ok": sum(1 for x in result["reports"] if x["ok"])})
+    return {**result, "run_id": body.b}
+
+
 @router.get("/{run_id}")
 def get_run(run_id: str, request: Request):
     run = _run_or_404(request, run_id)

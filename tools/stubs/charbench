@@ -16,6 +16,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _simlib as sim  # noqa: E402
 
 
+# Shape of a Swingbench 2.7 result file (Overview fields as in the Swingbench README), much shortened.
+RESULTS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Results xmlns="http://www.dominicgiles.com/swingbench/results" simulated="true">
+    <Overview>
+        <BenchmarkName>"Order Entry (PLSQL) V2"</BenchmarkName>
+        <Comment>Simulated run for %(pdb)s</Comment>
+        <TimeOfRun>%(when)s</TimeOfRun>
+        <TotalRunTime>%(run_time)s</TotalRunTime>
+        <TotalLogonTime>0:00:00</TotalLogonTime>
+        <TotalCompletedTransactions>%(done)d</TotalCompletedTransactions>
+        <TotalFailedTransactions>%(failed)d</TotalFailedTransactions>
+        <AverageTransactionsPerSecond>%(tps).2f</AverageTransactionsPerSecond>
+        <MaximumTransactionRate>%(maxrate)d</MaximumTransactionRate>
+    </Overview>
+    <Configuration>
+        <ConnectString>%(cs)s</ConnectString>
+        <NumberOfUsers>%(users)d</NumberOfUsers>
+        <BenchmarkRunTime>%(rt)s</BenchmarkRunTime>
+    </Configuration>
+</Results>
+"""
+
+
 def runtime_seconds(rt):
     parts = [int(x) for x in rt.split(":")]
     while len(parts) < 3:
@@ -68,10 +91,13 @@ def main():
     start = time.time()
     errors = 0
     tick = 0
+    samples = []
+    started_at = time.strftime("%d %b %Y, %H:%M:%S")
     while time.time() - start < total:
         time.sleep(min(interval, max(0.01, total - (time.time() - start))))
         tick += 1
         tps = random.randint(80, 120) * users
+        samples.append(tps)
         if scen == "errors" and tick % 3 == 0:
             errors += 1
             sim.out("java.sql.SQLException: ORA-00942: table or view does not exist")
@@ -79,9 +105,15 @@ def main():
                                             "  ".join(str(random.randint(1, 9)) for _ in range(9))))
     sim.out("Completed Run.")
     if results:
+        # Figures for the nominal runtime (the simulation compresses time).
+        parts = [int(x) for x in rt.split(":")] + [0, 0]
+        nominal = parts[0] * 3600 + parts[1] * 60 + parts[2]
+        avg = sum(samples) / len(samples) if samples else 0.0
         with open(results, "w") as fh:
-            fh.write('<?xml version="1.0" encoding="UTF-8"?>\n<Results simulated="true" pdb="%s" users="%d" '
-                     'runtime="%s" errors="%d"/>\n' % (pdb, users, rt, errors))
+            fh.write(RESULTS_XML % {"pdb": pdb, "users": users, "rt": rt,
+                                    "run_time": "%d:%02d:%02d" % (nominal // 3600, nominal % 3600 // 60, nominal % 60),
+                                    "done": int(avg * nominal), "failed": errors, "tps": avg,
+                                    "maxrate": max(samples) * 60 if samples else 0, "when": started_at, "cs": cs})
     child.kill()
     return 1 if scen == "exit1" else 0
 

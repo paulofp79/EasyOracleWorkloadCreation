@@ -22,6 +22,8 @@ MAX_LIST = 5000
 CSV_COLUMNS = ["pdb", "state", "check_status", "check_detail", "instance", "exit_code", "error_count", "first_error",
                "started_at", "ended_at", "duration_s", "pid", "detail"]
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+MEDIA = {".xml": "application/xml", ".pdf": "application/pdf"}
+INLINE = (".log", ".tsv", ".txt", ".pdf")
 
 
 def _run_dir(request: Request, run_id: str) -> tuple[dict, Path]:
@@ -32,7 +34,10 @@ def _run_dir(request: Request, run_id: str) -> tuple[dict, Path]:
     return run, path.resolve()
 
 
-def _kind(name: str) -> str:
+def _kind(rel: str) -> str:
+    name = rel.rsplit("/", 1)[-1]
+    if rel.startswith("compare/") and name.endswith(("-comparison.pdf", "-comparison.txt")):
+        return "report"
     if name.endswith(".tsv") or name == "run.log":
         return "summary"
     if name.endswith("-results.xml"):
@@ -52,8 +57,8 @@ def list_artifacts(run_id: str, request: Request):
         total += st.st_size
         if len(files) < MAX_LIST:
             rel = p.relative_to(base).as_posix()
-            files.append({"path": rel, "size": st.st_size, "mtime": int(st.st_mtime), "kind": _kind(p.name)})
-    order = {"summary": 0, "results": 1, "log": 2}
+            files.append({"path": rel, "size": st.st_size, "mtime": int(st.st_mtime), "kind": _kind(rel)})
+    order = {"summary": 0, "results": 1, "report": 2, "log": 3}
     files.sort(key=lambda f: (order[f["kind"]], f["path"]))
     return {"run_dir": str(base), "files": files, "count": len(files), "total_bytes": total}
 
@@ -64,9 +69,9 @@ def download_file(run_id: str, path: str, request: Request):
     target = (base / path).resolve()
     if base not in target.parents or not target.is_file():
         raise HTTPException(404, "no such file in this run")
-    media = "application/xml" if target.suffix == ".xml" else "text/plain; charset=utf-8"
+    media = MEDIA.get(target.suffix, "text/plain; charset=utf-8")
     return FileResponse(target, media_type=media, filename=target.name,
-                        content_disposition_type="inline" if target.suffix in (".log", ".tsv") else "attachment")
+                        content_disposition_type="inline" if target.suffix in INLINE else "attachment")
 
 
 def _build_zip(base: Path, run_id: str) -> str:

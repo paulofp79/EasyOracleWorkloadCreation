@@ -171,14 +171,27 @@ export interface SessionState {
 }
 
 export interface RunFilter { type?: string; status?: string; q?: string; since?: string; limit?: number; offset?: number }
-export interface Artifact { path: string; size: number; mtime: number; kind: "summary" | "results" | "log" }
+export interface Artifact { path: string; size: number; mtime: number; kind: "summary" | "results" | "report" | "log" }
 export interface Leftover { pdb: string; pid: number; pgid: number; members: number[] }
-export interface CompareCell { state: string; exit_code: number | null; error_count: number | null; duration_s: number | null; detail: string | null }
+export interface CompareCell {
+  state: string; exit_code: number | null; error_count: number | null; duration_s: number | null; detail: string | null;
+  tps: number | null; txns_completed: number | null; txns_failed: number | null;
+}
+export type ReportFormat = "pdf" | "txt";
+export interface SavedReport { pdb: string; format: ReportFormat; file: string; size: number; mtime: number }
 export interface Comparison {
   a: Partial<Run>; b: Partial<Run>;
   params: { key: string; label: string; a: unknown; b: unknown; differs: boolean }[];
   metrics: { key: string; label: string; a: unknown; b: unknown }[];
   pdbs: { pdb: string; a: CompareCell | null; b: CompareCell | null; differs: boolean }[];
+  swingbench: {
+    pdbs: string[]; tools: Record<ReportFormat, string | null>; reports: SavedReport[];
+    max_pdbs: number; report_run: string;
+  };
+}
+export interface ReportResult {
+  pdb: string; format: ReportFormat; ok: boolean; file: string | null; error: string | null;
+  command: string; log: string; text?: string;
 }
 
 export const fileUrl = (runId: string, path: string) =>
@@ -226,6 +239,8 @@ export const api = {
   killLeftovers: (id: string) =>
     request<{ stopped: string[]; still_alive: string[] }>("POST", `/api/runs/${id}/kill-leftovers`),
   compare: (a: string, b: string) => request<Comparison>("GET", `/api/runs/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  compareReport: (a: string, b: string, pdbs: string[], format: ReportFormat) =>
+    request<{ tool: string; run_id: string; reports: ReportResult[] }>("POST", "/api/runs/compare/report", { a, b, pdbs, format }),
   audit: (f: { action?: string; actor?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== "") qs.set(k, String(v));

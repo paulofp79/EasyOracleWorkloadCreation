@@ -1,4 +1,4 @@
-# IT architecture: PDB Swingbench Orchestrator
+# IT architecture: Easy Oracle Workload Creation
 
 This document describes the application as built (v1, milestones M0–M6) from an IT-architecture point
 of view: context, deployment, network and security, software components, data, runtime behaviour and
@@ -34,7 +34,7 @@ Who uses the system and what it talks to.
 flowchart LR
     DBA(["DBA / performance engineer<br/>web browser"])
     subgraph APPHOST["Application host - Oracle Linux 8/9, OS user oracle"]
-        ORCH["PDB Swingbench Orchestrator<br/>web UI + REST/SSE API<br/>systemd service"]
+        ORCH["Easy Oracle Workload Creation<br/>web UI + REST/SSE API<br/>systemd service"]
         TOOLS["Oracle tools<br/>sqlplus, Swingbench oewizard and charbench (Java)"]
         FS[("Local storage<br/>SQLite database, run directories")]
     end

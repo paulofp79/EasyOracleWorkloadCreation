@@ -58,7 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await app.state.runs.shutdown()
         db.close()
 
-    app = FastAPI(title="PDB Swingbench Orchestrator", lifespan=lifespan, docs_url="/api/docs",
+    app = FastAPI(title="Easy Oracle Workload Creation", lifespan=lifespan, docs_url="/api/docs",
                   openapi_url="/api/openapi.json", redoc_url=None)
     app.state.settings = settings
     app.state.auth = AuthStore()

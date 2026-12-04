@@ -1,4 +1,4 @@
-# PDB Swingbench Orchestrator
+# Easy Oracle Workload Creation
 
 Web application for Oracle DBAs to create numbered PDBs, load the Swingbench SOE schema into them,
 check SOE connections and run one `charbench` workload per PDB at the same time: everything
@@ -47,6 +47,8 @@ cd ~/pdb-orchestrator && scripts/install.sh
 # as root
 ~oracle/pdb-orchestrator/scripts/install-service.sh --user oracle
 ```
+
+The service, folders and database keep their technical name `pdb-orchestrator`.
 
 Then `ssh -N -L 8080:127.0.0.1:8080 <user>@<host>` and open http://localhost:8080. Offline servers:
 `scripts/bundle.sh` on a machine with internet, `scripts/install.sh --offline` on the server. Details,

@@ -119,7 +119,7 @@ function Shell({ user }: { user: string | null }) {
         <header className="top">
           <Link to="/" className="brand" style={{ color: "inherit", textDecoration: "none" }}>
             <Logo />
-            <span className="name">PDB Orchestrator</span>
+            <span className="name">Easy Oracle Workload Creation</span>
             <span className="sub">Swingbench SOE</span>
           </Link>
           {health?.mode === "simulate" && (

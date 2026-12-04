@@ -1,4 +1,4 @@
-# Project context: PDB Swingbench Orchestrator (working title, rename freely)
+# Project context: Easy Oracle Workload Creation
 
 Paste this whole document into Claude Code as the first message of a new project (or save it as `docs/PROJECT_CONTEXT.md` and paste only the "Kickoff prompt" at the end). Put the three reference scripts in `./reference/` before starting:
 

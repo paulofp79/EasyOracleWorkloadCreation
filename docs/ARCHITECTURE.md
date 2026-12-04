@@ -1,4 +1,4 @@
-# Architecture: PDB Swingbench Orchestrator
+# Architecture: Easy Oracle Workload Creation
 
 Status: **proposal, awaiting approval**. Source of requirements: `docs/PROJECT_CONTEXT.md` (PC) and `reference/*.sh`.
 

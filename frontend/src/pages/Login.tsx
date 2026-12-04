@@ -24,7 +24,7 @@ export default function Login({ onDone, tls }: { onDone: () => void; tls: boolea
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <div className="brand"><Logo size={26} /><span className="name">PDB Orchestrator</span></div>
+        <div className="brand"><Logo size={26} /><span className="name">Easy Oracle Workload Creation</span></div>
         <p className="muted small">Sign in to manage PDBs and Swingbench workloads on this server.</p>
         <div className="field">
           <label htmlFor="login-user">User</label>

@@ -99,7 +99,7 @@ def serve() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="python -m app", description="PDB Swingbench Orchestrator")
+    p = argparse.ArgumentParser(prog="python -m app", description="Easy Oracle Workload Creation")
     sub = p.add_subparsers(dest="cmd")
     sp = sub.add_parser("set-password", help="create a login or change its password")
     sp.add_argument("--user", default="admin")

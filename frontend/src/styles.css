@@ -1,4 +1,4 @@
-/* PDB Orchestrator UI, in the visual language of HotBlocks (static/style.css there):
+/* Easy Oracle Workload Creation UI, in the visual language of HotBlocks (static/style.css there):
    neutral surfaces, one blue accent, fixed categorical colours, pill badges, KPI tiles. */
 :root {
   color-scheme: light;
@@ -80,8 +80,9 @@ h2 { font-size: 15px; font-weight: 650; margin: 0 0 8px; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px;
   padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 8px; }
-.brand .name { font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand .name { font-weight: 700; font-size: 17px; letter-spacing: -0.01em;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand .sub { color: var(--ink-2); font-size: 12.5px; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-left: auto; }
 .controls label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
@@ -209,6 +210,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .split { grid-template-columns: 1fr; }
   .field-wide { grid-column: auto; }
   .kpi .v { font-size: 19px; }
+}
+@media (max-width: 700px) {
+  .brand .sub { display: none; }
 }
 
 /* ---- run states, tiles, drawer, virtual table ------------------------------------------------- */

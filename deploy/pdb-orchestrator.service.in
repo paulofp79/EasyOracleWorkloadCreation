@@ -1,6 +1,6 @@
 # Installed by scripts/install-service.sh. Settings live in @ENV_FILE@.
 [Unit]
-Description=PDB Swingbench Orchestrator
+Description=Easy Oracle Workload Creation
 Documentation=file://@APP_DIR@/docs/OPERATIONS.md
 After=network-online.target
 Wants=network-online.target

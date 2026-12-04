@@ -1,4 +1,4 @@
-# PDB Swingbench Orchestrator — developer tasks
+# Easy Oracle Workload Creation — developer tasks
 PY      ?= python3.11
 VENV    := .venv
 VPY     := $(VENV)/bin/python

@@ -1,5 +1,8 @@
 # Installing on Oracle Linux
 
+Easy Oracle Workload Creation installs as a service, folders and database that keep their technical
+name `pdb-orchestrator` (systemd unit, `~/pdb-orchestrator`, `~/.pdb-orchestrator`).
+
 Target: Oracle Linux 8 or 9 (x86_64). The app runs as `oracle` (or the user that owns Swingbench),
 needs no root at run time, and listens on `127.0.0.1:8080` unless you choose direct access (step 6).
 Day-to-day operation (service, logs, backups, upgrades, troubleshooting): [`OPERATIONS.md`](OPERATIONS.md).

@@ -42,7 +42,7 @@ script text).
 # as root
 dnf install -y git python3.11 python3.11-pip
 # as oracle
-git clone -b claude/gracious-ptolemy-uu1i4i https://github.com/paulofp79/EasyOracleWorkloadCreation.git ~/pdb-orchestrator
+git clone -b main https://github.com/paulofp79/EasyOracleWorkloadCreation.git ~/pdb-orchestrator
 cd ~/pdb-orchestrator && scripts/install.sh
 # as root
 ~oracle/pdb-orchestrator/scripts/install-service.sh --user oracle

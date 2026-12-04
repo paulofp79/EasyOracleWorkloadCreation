@@ -58,12 +58,12 @@ printf 'CONNECT sys/"%s"@//%s AS SYSDBA\nselect sys_context(%s) from dual;\nexit
 
 ```bash
 sudo su - oracle
-git clone -b claude/gracious-ptolemy-uu1i4i https://github.com/paulofp79/EasyOracleWorkloadCreation.git ~/pdb-orchestrator
+git clone -b main https://github.com/paulofp79/EasyOracleWorkloadCreation.git ~/pdb-orchestrator
 cd ~/pdb-orchestrator && scripts/install.sh
 ```
 
 The repository is private: use a GitHub personal access token as the password, or the SSH URL with a
-key added to GitHub. Once the work is merged to `main`, drop `-b claude/gracious-ptolemy-uu1i4i`.
+key added to GitHub.
 `scripts/install.sh` creates `venv/` and installs the backend. Behind a proxy export `https_proxy`
 first; with a pip mirror set `PIP_INDEX_URL=https://<mirror>/simple`.
 
@@ -142,7 +142,7 @@ Rehearsal without touching Oracle: `ORCH_MODE=simulate ORCH_PORT=8081 ../venv/bi
 On any Linux x86_64 machine with `python3.11` and access to PyPI (or a mirror):
 
 ```bash
-git clone -b claude/gracious-ptolemy-uu1i4i https://github.com/paulofp79/EasyOracleWorkloadCreation.git pdb-orchestrator
+git clone -b main https://github.com/paulofp79/EasyOracleWorkloadCreation.git pdb-orchestrator
 cd pdb-orchestrator && scripts/bundle.sh            # dist/pdb-orchestrator-<version>.tgz (about 4 MB)
 scp dist/pdb-orchestrator-*.tgz oracle@<app-host>:
 ```
@@ -162,5 +162,8 @@ python3.11/x86_64, the scripts and the docs.
 cd ~/pdb-orchestrator && git pull && scripts/install.sh       # offline: unpack the new bundle over it
 sudo systemctl restart pdb-orchestrator                         # when no run is in progress
 ```
+
+A checkout made from the earlier branch `claude/gracious-ptolemy-uu1i4i` switches to `main` once:
+`cd ~/pdb-orchestrator && git fetch origin && git checkout -B main origin/main`, then updates as above.
 
 The database is migrated automatically on start; profiles, logins and run history are kept.

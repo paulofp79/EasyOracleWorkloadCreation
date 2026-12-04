@@ -1,6 +1,7 @@
 """Login for network access (PROJECT_CONTEXT §10).
 
-* Accounts are created on the server: `python -m app set-password [--user NAME]` (no first-visitor setup).
+* Accounts are created on the server (`python -m app set-password [--user NAME]`, no first-visitor setup)
+  or by an admin on the Users page. Admins manage users; operators do everything else.
 * Passwords are stored as scrypt hashes (stdlib hashlib, per-user random salt).
 * A login creates a server-side session (memory only, so a restart logs everyone out) referenced by an
   HttpOnly SameSite=Strict cookie, plus a CSRF token that every state-changing request must echo in the
@@ -102,6 +103,13 @@ class AuthStore:
 
     def drop(self, token: str | None) -> None:
         self.sessions.pop(token or "", None)
+
+    def drop_user(self, user: str, keep_token: str | None = None) -> int:
+        """End every session of a user (deleted, password reset, role changed), except keep_token."""
+        gone = [t for t, s in self.sessions.items() if s.user == user and t != keep_token]
+        for t in gone:
+            self.sessions.pop(t, None)
+        return len(gone)
 
     # ---- brute-force protection --------------------------------------------------------------
     def locked_for(self, client: str) -> float:

@@ -4,8 +4,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ..auth import AUTH_COOKIE, CSRF_COOKIE, IDLE_S, AuthStore, verify_password
-from .deps import db, settings
+from ..auth import AUTH_COOKIE, CSRF_COOKIE, IDLE_S, AuthStore, check_new_password, hash_password, verify_password
+from .deps import db, role, settings
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -21,8 +21,10 @@ def client_ip(request: Request) -> str:
 @router.get("/state")
 def state(request: Request):
     s = store(request).get(request.cookies.get(AUTH_COOKIE))
-    return {"auth_enabled": settings(request).auth, "user": s.user if s else None,
-            "tls": settings(request).tls}
+    auth_on = settings(request).auth
+    user_role = db(request).user_role(s.user) if s else None
+    return {"auth_enabled": auth_on, "user": s.user if s else None, "tls": settings(request).tls,
+            "role": user_role if auth_on else role(request)}
 
 
 class LoginIn(BaseModel):
@@ -62,3 +64,35 @@ def logout(request: Request):
     out.delete_cookie(AUTH_COOKIE, path="/")
     out.delete_cookie(CSRF_COOKIE, path="/")
     return out
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@router.post("/password")
+def change_password(body: PasswordIn, request: Request):
+    """Change your own password. Your other sessions end; this one stays."""
+    st, ip = store(request), client_ip(request)
+    token = request.cookies.get(AUTH_COOKIE)
+    s = st.get(token)
+    if s is None:
+        return JSONResponse({"error": "log in to change your password (login is off on this server)"},
+                            status_code=400)
+    wait = st.locked_for(ip)
+    if wait > 0:
+        return JSONResponse({"error": f"Too many failed attempts; try again in {int(wait) + 1} s."}, status_code=429)
+    if not verify_password(body.current, db(request).user_hash(s.user)):
+        st.failed(ip)
+        db(request).audit(s.user, "password_change_failed", params={"ip": ip})
+        return JSONResponse({"error": "The current password is wrong."}, status_code=401)
+    st.succeeded(ip)
+    try:
+        check_new_password(body.new)
+    except ValueError as exc:
+        return JSONResponse({"error": "validation failed", "errors": {"new": str(exc)}}, status_code=422)
+    db(request).set_user(s.user, hash_password(body.new))
+    ended = st.drop_user(s.user, keep_token=token)
+    db(request).audit(s.user, "password_changed", params={"user": s.user, "other_sessions_ended": ended})
+    return {"ok": True, "other_sessions_ended": ended}

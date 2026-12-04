@@ -57,7 +57,7 @@ def login(c, user="admin", pw=PW):
 
 def test_api_needs_login_and_csrf(client, sim_settings):
     assert client.get("/api/health").status_code == 200
-    assert client.get("/api/auth/state").json() == {"auth_enabled": True, "user": None, "tls": False}
+    assert client.get("/api/auth/state").json() == {"auth_enabled": True, "user": None, "tls": False, "role": None}
     assert client.get("/api/profiles").status_code == 401
     assert client.get("/").status_code != 401                         # the UI itself loads (login page)
     assert login(client, pw="nope").status_code == 401
@@ -137,7 +137,7 @@ def test_https_server_on_all_interfaces(sim_settings, tmp_path):
     assert run_cli(["set-password"], env, "short\n").returncode == 2
     r = run_cli(["set-password"], env, PW + "\n")
     assert r.returncode == 0 and "Created login 'admin'" in r.stdout
-    assert run_cli(["users"], env).stdout.strip() == "admin"
+    assert run_cli(["users"], env).stdout.split() == ["admin", "admin"]          # name, role
 
     server = subprocess.Popen([sys.executable, "-m", "app"], cwd=REPO_ROOT / "backend", env=env,
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE TABLE IF NOT EXISTS users (
   username      TEXT PRIMARY KEY,
   password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'operator',   -- admin: also manages users; operator: everything else
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 );

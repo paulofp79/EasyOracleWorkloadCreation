@@ -1,10 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { api, AUTH_REQUIRED } from "./api/client";
+import { api, AUTH_REQUIRED, type AuthState } from "./api/client";
 import Login from "./pages/Login";
 import Logo from "./components/Logo";
 import SysSession from "./components/SysSession";
+import Account from "./pages/Account";
 import Audit from "./pages/Audit";
 import Check from "./pages/Check";
 import Compare from "./pages/Compare";
@@ -19,9 +20,10 @@ import Pdbs from "./pages/Pdbs";
 import Profiles from "./pages/Profiles";
 import RunDetail from "./pages/RunDetail";
 import Runs from "./pages/Runs";
+import Users from "./pages/Users";
 import Workload from "./pages/Workload";
 
-const NAV: { to: string; label: string; milestone?: string; also?: string[]; groupEnd?: boolean }[] = [
+const NAV: { to: string; label: string; milestone?: string; also?: string[]; groupEnd?: boolean; admin?: boolean }[] = [
   { to: "/", label: "Dashboard" },
   { to: "/pdbs", label: "PDBs", also: ["/drop"], groupEnd: true },
   { to: "/create", label: "Create PDBs" },
@@ -33,6 +35,7 @@ const NAV: { to: string; label: string; milestone?: string; also?: string[]; gro
   { to: "/profiles", label: "Profiles" },
   { to: "/environment", label: "Environment" },
   { to: "/audit", label: "Audit log" },
+  { to: "/users", label: "Users", admin: true },
 ];
 
 type Theme = "auto" | "light" | "dark";
@@ -79,11 +82,14 @@ function ProfileSwitcher() {
   );
 }
 
-function UserMenu({ user }: { user: string }) {
+function UserMenu({ user, role }: { user: string; role: string | null }) {
   const qc = useQueryClient();
   return (
     <span className="small user-menu">
-      <span className="muted">Signed in as</span> <strong>{user}</strong>{" "}
+      <span className="muted">Signed in as</span> <strong>{user}</strong>
+      {role && <span className="muted"> ({role})</span>}{" "}
+      <Link to="/account" className="small">Change password</Link>
+      <span className="sep" aria-hidden="true">·</span>
       <button className="linkbtn small" onClick={async () => { await api.logout(); qc.clear(); window.location.reload(); }}>
         Sign out
       </button>
@@ -103,13 +109,15 @@ export default function App() {
   if (auth.data?.auth_enabled && !auth.data.user) {
     return <Login tls={auth.data.tls} onDone={() => { void qc.resetQueries(); }} />;
   }
-  return <Shell user={auth.data?.auth_enabled ? auth.data.user : null} />;
+  return <Shell auth={auth.data} />;
 }
 
 const THEME_NEXT: Record<Theme, Theme> = { auto: "light", light: "dark", dark: "auto" };
 const THEME_LABEL: Record<Theme, string> = { auto: "Auto (follows the system)", light: "Light", dark: "Dark" };
 
-function Shell({ user }: { user: string | null }) {
+function Shell({ auth }: { auth: AuthState | undefined }) {
+  const user = auth?.auth_enabled ? auth.user : null;
+  const isAdmin = !auth?.auth_enabled || auth.role === "admin";
   const { data: health } = useQuery({ queryKey: ["health"], queryFn: api.health });
   const [theme, setTheme] = useTheme();
   const location = useLocation();
@@ -132,7 +140,7 @@ function Shell({ user }: { user: string | null }) {
           <div className="controls">
             <SysSession />
             <ProfileSwitcher />
-            {user && <UserMenu user={user} />}
+            {user && <UserMenu user={user} role={auth?.role ?? null} />}
             <button className="icon-btn theme-switch" type="button" onClick={() => setTheme(THEME_NEXT[theme])}
               title={`Theme: ${THEME_LABEL[theme]}. Click for ${THEME_LABEL[THEME_NEXT[theme]]}.`}
               aria-label={`Theme: ${THEME_LABEL[theme]}`}>
@@ -141,7 +149,7 @@ function Shell({ user }: { user: string | null }) {
           </div>
         </header>
         <nav className="tabs" aria-label="Pages">
-          {NAV.map((n) => (
+          {NAV.filter((n) => !n.admin || isAdmin).map((n) => (
             <span key={n.to} style={{ display: "contents" }}>
               <NavLink to={n.to} end={n.to === "/"}
                 className={({ isActive }) => (isActive || n.also?.includes(location.pathname) ? "active" : "")}>
@@ -159,6 +167,8 @@ function Shell({ user }: { user: string | null }) {
           <Route path="/profiles" element={<Profiles />} />
           <Route path="/environment" element={<Environment />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/users" element={<Users auth={auth} />} />
+          <Route path="/account" element={<Account auth={auth} />} />
           <Route path="/pdbs" element={<Pdbs />} />
           <Route path="/check" element={<Check />} />
           <Route path="/create" element={<CreatePdbs />} />

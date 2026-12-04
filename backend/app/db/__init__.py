@@ -8,8 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
+ROLE_ADMIN, ROLE_OPERATOR = "admin", "operator"
+ROLES = (ROLE_ADMIN, ROLE_OPERATOR)
 
 
 def utcnow() -> str:
@@ -39,6 +41,7 @@ class Database:
             # The script is idempotent (IF NOT EXISTS) and executescript commits on its own.
             self.conn.executescript(SCHEMA_FILE.read_text())
             self._migrate_v3()
+            self._migrate_v4()
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _columns(self, table: str) -> set[str]:
@@ -62,6 +65,16 @@ class Database:
             """)
         if "schema_user" not in self._columns("last_checks"):
             self.conn.execute("ALTER TABLE last_checks ADD COLUMN schema_user TEXT")
+
+    def _migrate_v4(self) -> None:
+        """v4: user roles. The login named admin becomes an admin; if there is none, the oldest login
+        does, so a database with logins always has an admin."""
+        if "role" not in self._columns("users"):
+            self.conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'")
+            self.conn.execute("UPDATE users SET role = 'admin' WHERE username = 'admin'")
+            if self.count_admins() == 0:
+                self.conn.execute("UPDATE users SET role = 'admin' WHERE username = "
+                                  "(SELECT username FROM users ORDER BY created_at, username LIMIT 1)")
 
     def tx(self):
         return _Tx(self.conn)
@@ -290,15 +303,41 @@ class Database:
         return out
 
     # ---- users ----------------------------------------------------------------------------
-    def set_user(self, username: str, password_hash: str) -> bool:
-        """Create or update; returns True when the user is new."""
+    def set_user(self, username: str, password_hash: str, role: str | None = None) -> bool:
+        """Create or change the password (and the role, when given); returns True when the user is new.
+        A new user without a role is an admin when it is the first login or is named admin, else an operator."""
         now = utcnow()
         new = self.conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone() is None
-        self.conn.execute(
-            "INSERT INTO users(username, password_hash, created_at, updated_at) VALUES (?,?,?,?) "
-            "ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash, updated_at = excluded.updated_at",
-            (username, password_hash, now, now))
+        if new:
+            if role is None:
+                first = self.conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+                role = ROLE_ADMIN if first or username == "admin" else ROLE_OPERATOR
+            self.conn.execute(
+                "INSERT INTO users(username, password_hash, role, created_at, updated_at) VALUES (?,?,?,?,?)",
+                (username, password_hash, role or ROLE_OPERATOR, now, now))
+        else:
+            self.conn.execute("UPDATE users SET password_hash = ?, updated_at = ? WHERE username = ?",
+                              (password_hash, now, username))
+            if role:
+                self.set_role(username, role)
         return new
+
+    def set_role(self, username: str, role: str) -> bool:
+        if role not in ROLES:
+            raise ValueError(f"role must be one of {', '.join(ROLES)}")
+        return self.conn.execute("UPDATE users SET role = ?, updated_at = ? WHERE username = ?",
+                                 (role, utcnow(), username)).rowcount > 0
+
+    def user_role(self, username: str) -> str | None:
+        r = self.conn.execute("SELECT role FROM users WHERE username = ?", (username,)).fetchone()
+        return r["role"] if r else None
+
+    def count_admins(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+
+    def user_rows(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute(
+            "SELECT username, role, created_at, updated_at FROM users ORDER BY username")]
 
     def user_hash(self, username: str) -> str | None:
         r = self.conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,)).fetchone()

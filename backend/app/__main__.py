@@ -1,7 +1,9 @@
 """python -m app                       start the orchestrator (settings from the environment, see app/config.py)
-python -m app set-password [--user NAME]   create a login or change its password (default user: admin)
-python -m app users                     list logins
-python -m app delete-user NAME          remove a login
+python -m app set-password [--user NAME] [--role admin|operator]
+                                        create a login or change its password (default user: admin);
+                                        the first login and 'admin' are admins, others operators
+python -m app users                     list logins and their roles
+python -m app delete-user NAME          remove a login (never the last admin)
 """
 from __future__ import annotations
 
@@ -14,12 +16,12 @@ import uvicorn
 
 from .auth import check_new_password, check_username, hash_password
 from .config import is_loopback, load_settings  # noqa: F401  (is_loopback re-exported for tests)
-from .db import Database
+from .db import ROLE_ADMIN, ROLE_OPERATOR, ROLES, Database
 from .main import create_app
 from .tls import TlsError, ensure_self_signed, fingerprint, host_names
 
 
-def cmd_set_password(user: str) -> int:
+def cmd_set_password(user: str, role: str | None = None) -> int:
     settings = load_settings()
     try:
         check_username(user)
@@ -39,22 +41,35 @@ def cmd_set_password(user: str) -> int:
         print(f"Password not accepted: {exc}", file=sys.stderr)
         return 2
     db = Database(settings.db_path)
-    new = db.set_user(user, hash_password(pw))
+    old_role = db.user_role(user)
+    if old_role == ROLE_ADMIN and role == ROLE_OPERATOR and db.count_admins() <= 1:
+        db.close()
+        print(f"'{user}' is the last admin; make another login admin first.", file=sys.stderr)
+        return 2
+    new = db.set_user(user, hash_password(pw), role)
     db.audit("cli", "user_created" if new else "password_changed", params={"user": user})
+    if not new and role and role != old_role:
+        db.audit("cli", "role_changed", params={"user": user, "from": old_role, "to": role})
+    final = db.user_role(user)
     db.close()
-    print(f"{'Created' if new else 'Updated'} login '{user}' in {settings.db_path}")
+    print(f"{'Created' if new else 'Updated'} login '{user}' ({final}) in {settings.db_path}")
     return 0
 
 
 def cmd_users() -> int:
     db = Database(load_settings().db_path)
-    print("\n".join(db.list_users()) or "(no logins)")
+    rows = db.user_rows()
+    print("\n".join(f"{r['username']:<32} {r['role']}" for r in rows) or "(no logins)")
     db.close()
     return 0
 
 
 def cmd_delete_user(user: str) -> int:
     db = Database(load_settings().db_path)
+    if db.user_role(user) == ROLE_ADMIN and db.count_admins() <= 1:
+        db.close()
+        print(f"'{user}' is the last admin; make another login admin first.", file=sys.stderr)
+        return 2
     ok = db.delete_user(user)
     if ok:
         db.audit("cli", "user_deleted", params={"user": user})
@@ -103,12 +118,13 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd")
     sp = sub.add_parser("set-password", help="create a login or change its password")
     sp.add_argument("--user", default="admin")
+    sp.add_argument("--role", choices=ROLES, help="admin (also manages users) or operator")
     sub.add_parser("users", help="list logins")
     dp = sub.add_parser("delete-user", help="remove a login")
     dp.add_argument("user")
     args = p.parse_args(argv)
     if args.cmd == "set-password":
-        return cmd_set_password(args.user)
+        return cmd_set_password(args.user, args.role)
     if args.cmd == "users":
         return cmd_users()
     if args.cmd == "delete-user":

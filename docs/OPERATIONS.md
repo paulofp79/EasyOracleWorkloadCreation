@@ -37,17 +37,34 @@ Per-run settings (prefix, SCAN, paths, defaults) live in **Profiles** in the UI.
 
 ## Logins (direct access)
 
+**Users** tab (admins only): add a login, reset a password, make a user admin or operator, delete a login.
+
+| Role | Can do |
+|---|---|
+| Admin | everything, including managing users |
+| Operator | everything else: create and drop PDBs, load and increase SOE, check, run workloads, profiles |
+
+Rules: nobody can delete their own login, and the last admin can be neither deleted nor made an operator.
+Deleting a user, resetting their password or changing their role signs them out at once. Every user can
+change their own password with **Change password** in the top bar; their other sessions are signed out.
+
+On the server, as the service user (same database), the CLI does the same and is the way back in if no
+admin can sign in:
+
 ```bash
 cd ~/pdb-orchestrator/backend
-../venv/bin/python -m app set-password --user <name>     # create, or change a password
-../venv/bin/python -m app users                          # list
-../venv/bin/python -m app delete-user <name>             # remove
+../venv/bin/python -m app set-password --user <name> [--role admin|operator]   # create, or change a password/role
+../venv/bin/python -m app users                                                 # list with roles
+../venv/bin/python -m app delete-user <name>                                    # remove (never the last admin)
 ```
 
-Run these as the service user (same database). Passwords: at least 10 characters, stored as scrypt
-hashes. Sessions end after 8 h idle, 24 h at most, and on restart. Five wrong passwords from one
-address lock it out for 60 s. The **Audit log** page lists logins, failed logins, starts, stops, drops,
-Kill leftovers, profile and password changes.
+A new login is an operator unless it is the first login or is named `admin`. When upgrading from a
+version without roles, `admin` becomes an admin (or, without one, the oldest login) and the others operators.
+
+Passwords: at least 10 characters, stored as scrypt hashes. Sessions end after 8 h idle, 24 h at most,
+and on restart. Five wrong passwords from one address lock it out for 60 s. The **Audit log** page lists
+logins, failed logins, starts, stops, drops, Kill leftovers, profile and password changes, and user
+changes (created, deleted, role changed).
 
 ## Data and backups
 

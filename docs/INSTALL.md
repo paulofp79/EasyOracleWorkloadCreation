@@ -131,6 +131,8 @@ certificate: `ORCH_TLS_CERT` / `ORCH_TLS_KEY` in the env file. Behind a TLS reve
 2. Remote layout: **SYS password needed** in the top bar.
 3. **Environment**: "Run check again" until everything passes.
 4. **PDBs**: confirm the inventory matches `gv$pdbs`, then start with **Check connections** on a few PDBs.
+5. **Users** (with login on): add a login for each person; operators can do everything except manage
+   users. See [`OPERATIONS.md`](OPERATIONS.md#logins-direct-access).
 
 Rehearsal without touching Oracle: `ORCH_MODE=simulate ORCH_PORT=8081 ../venv/bin/python -m app` (from
 `backend/`) runs the whole UI against the stub tools (separate database under `var/sim`).

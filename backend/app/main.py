@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import validators as v
-from .api import artifacts, audit, auth as auth_api, env, pdbs, profiles, runs, session
+from .api import artifacts, audit, auth as auth_api, env, pdbs, profiles, runs, session, users
 from .auth import AUTH_COOKIE, CSRF_HEADER, AuthStore
 from .config import FRONTEND_DIST, STUB_DIR, Settings, load_settings
 from .db import Database
@@ -77,7 +77,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if request.method in UNSAFE and not hmac.compare_digest(
                     request.headers.get(CSRF_HEADER, ""), sess.csrf):
                 return JSONResponse({"error": "missing or invalid CSRF token; reload the page"}, status_code=403)
+            role = request.app.state.db.user_role(sess.user)
+            if role is None:                     # deleted while logged in
+                request.app.state.auth.drop(request.cookies.get(AUTH_COOKIE))
+                return JSONResponse({"error": "login required"}, status_code=401)
             request.state.user = sess.user
+            request.state.role = role
         return await call_next(request)
 
     @app.exception_handler(v.ValidationError)
@@ -106,6 +111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(artifacts.router)
     app.include_router(session.router)
     app.include_router(auth_api.router)
+    app.include_router(users.router)
     app.include_router(audit.router)
 
     @app.get("/{path:path}", include_in_schema=False)

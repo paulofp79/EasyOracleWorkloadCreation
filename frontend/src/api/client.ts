@@ -199,12 +199,23 @@ export const fileUrl = (runId: string, path: string) =>
 
 export interface AuditEntry { id: number; ts: string; actor: string; action: string; run_id: string | null; params: Record<string, unknown> }
 
-export interface AuthState { auth_enabled: boolean; user: string | null; tls: boolean }
+export type Role = "admin" | "operator";
+export interface AuthState { auth_enabled: boolean; user: string | null; tls: boolean; role: Role | null }
+export interface AppUser { username: string; role: Role; created_at: string; updated_at: string; me: boolean }
+export interface UserList { users: AppUser[]; admins: number }
 
 export const api = {
   authState: () => request<AuthState>("GET", "/api/auth/state"),
   login: (username: string, password: string) => request<{ user: string; csrf: string }>("POST", "/api/auth/login", { username, password }),
   logout: () => request<{ user: null }>("POST", "/api/auth/logout"),
+  changePassword: (current: string, next: string) =>
+    request<{ ok: true; other_sessions_ended: number }>("POST", "/api/auth/password", { current, new: next }),
+  users: () => request<UserList>("GET", "/api/users"),
+  createUser: (username: string, password: string, role: Role) =>
+    request<UserList>("POST", "/api/users", { username, password, role }),
+  updateUser: (name: string, change: { password?: string; role?: Role }) =>
+    request<UserList>("PUT", `/api/users/${encodeURIComponent(name)}`, change),
+  deleteUser: (name: string) => request<UserList>("DELETE", `/api/users/${encodeURIComponent(name)}`),
   session: () => request<SessionState>("GET", "/api/session"),
   setSysPassword: (sys_password: string, hours: number) =>
     request<SessionState>("PUT", "/api/session/sys-password", { sys_password, hours }),

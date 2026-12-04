@@ -358,3 +358,19 @@ a.btn { text-decoration: none; display: inline-block; }
 .active-run { padding: .4rem 0; border-bottom: 1px solid var(--border, #e5e7eb); }
 .active-run:last-of-type { border-bottom: 0; }
 .active-run p { margin: .15rem 0; }
+
+/* ---- users ------------------------------------------------------------------------------------- */
+.scroll { overflow-x: auto; }
+.btn-sm { padding: 3px 9px; font-size: 12.5px; }
+.row-actions { flex-wrap: wrap; gap: 6px; }
+.users-table td { vertical-align: middle; }
+.row-panel-row td, .grid-table tbody tr.row-panel-row:hover td { background: var(--surface-2); }
+.row-panel { display: grid; gap: 8px; padding: 4px 0; max-width: 40rem; }
+.row-panel p { margin: 0; }
+.role-admin { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.role-operator { color: var(--ink-2); border-color: var(--axis); }
+.note-card p { margin: 0; }
+.user-menu .sep { color: var(--axis); margin: 0 4px; }
+@media (max-width: 700px) {
+  .users-table .hide-narrow { display: none; }
+}

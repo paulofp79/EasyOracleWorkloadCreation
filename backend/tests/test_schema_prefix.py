@@ -50,7 +50,7 @@ def test_migration_keeps_existing_markers(tmp_path):
     """)
     con.close()
     db = Database(path)
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
     m = db.soe_markers("PDBPP")["PDBPP_001"]
     assert m["schema_user"] == "SOE" and m["con_uid"] == "123" and m["tablespace"] == "SOETBS"
     db.set_soe_marker("PDBPP_001", "123", "r2", "0.1", "B1TBS", schema_user="BATCH1_SOE")

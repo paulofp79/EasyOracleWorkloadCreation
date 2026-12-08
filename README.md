@@ -26,6 +26,10 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
   (SOE, BATCH1_SOE, …) across a PDB range or selection, several sbutil processes at a time.
 * **Check connections** and **Run workload**: parallel SOE login check, then one charbench per PDB,
   live 250-tile grid with per-PDB logs, Stop all, log scan for ORA-/TNS-/exception text.
+* **Live throughput charts**: charbench's per-second table (TPS, TPM, users, errors, response time per
+  transaction) parsed as it is printed and charted every second, for all PDBs added up on the run page and
+  for one PDB in its drawer; rebuilt from the charbench logs for past runs (`GET /api/runs/{id}/stats`,
+  `GET /api/runs/{id}/items/{pdb}/stats`).
 * **Runs**: history with filters, downloads (files, zip, CSV), comparison of two workload runs (TPS and
   transaction counts from the Swingbench result files, plus per-PDB Swingbench reports made with
   `compareresults2pdf -f A.xml,B.xml` or `results2txt`), crash recovery with Kill leftovers, audit log.

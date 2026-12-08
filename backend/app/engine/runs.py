@@ -118,6 +118,7 @@ class RunContext:
         self.cancelled = False
         self.started_mono = time.monotonic()
         self.peak_running = 0
+        self.stats = None                  # charbench_stats.RunStats while a workload runs
 
     # ---- items ---------------------------------------------------------------------------
     def set_item(self, pdb: str, **fields: Any) -> None:

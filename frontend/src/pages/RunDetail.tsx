@@ -6,6 +6,7 @@ import Artifacts from "../components/Artifacts";
 import { Kpi, Kpis } from "../components/Kpi";
 import Leftovers from "../components/Leftovers";
 import LogViewer from "../components/LogViewer";
+import Throughput from "../components/Throughput";
 import TileGrid from "../components/TileGrid";
 import {
   fmtDuration, fmtTime, ITEM_ORDER, ITEM_STATE, ItemBadge, RUN_TYPE_LABEL, RunBadge, secondsBetween,
@@ -100,6 +101,9 @@ function Drawer({ runId, runType, item, live, onClose }: {
       {runType === "workload" && item.exit_code != null && (
         <p className="small"><a href={fileUrl(runId, `${item.pdb}-results.xml`)} target="_blank" rel="noreferrer">
           Swingbench result file ({item.pdb}-results.xml)</a></p>
+      )}
+      {runType === "workload" && (item.started_at || live) && (
+        <Throughput runId={runId} pdb={item.pdb} live={live && !DONE.includes(item.state)} compact />
       )}
       <LogViewer runId={runId} pdb={item.pdb} live={live && !DONE.includes(item.state)} />
     </aside>
@@ -206,6 +210,7 @@ export default function RunDetail() {
           {run.retry_of && <span>retry of <Link className="mono" to={`/runs/${run.retry_of}`}>{run.retry_of}</Link></span>}
         </div>
       )}
+      {run.type === "workload" && <Throughput runId={id} live={live} />}
       {!live && RETRY_SECRETS[run.type] && retryCount > 0 && <div className="actions" style={{ marginBottom: ".75rem" }}><RetryBox run={run} count={retryCount} /></div>}
 
       <div className="toolbar">

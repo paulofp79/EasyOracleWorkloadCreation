@@ -128,3 +128,12 @@ def test_utc_offset_matches_local_clock():
     local = datetime.fromtimestamp(now)
     utc = datetime.fromtimestamp(now, timezone.utc).replace(tzinfo=None)
     assert abs((local - utc).total_seconds() - cbs.utc_offset_s(now)) < 2
+
+
+def test_ui_index_is_revalidated_and_hashed_assets_are_cached(sim_settings):
+    with TestClient(create_app(sim_settings)) as c:
+        index = c.get("/runs/some-run")
+        assert index.status_code == 200 and index.headers["cache-control"] == "no-cache"
+        asset = next(p for p in index.text.split('"') if p.startswith("/assets/") and p.endswith(".js"))
+        r = c.get(asset)
+        assert r.status_code == 200 and "immutable" in r.headers["cache-control"]

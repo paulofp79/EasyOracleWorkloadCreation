@@ -19,7 +19,9 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
 * **PDBs**: inventory from `gv$pdbs` (open mode per instance, last connection check, SOE loaded),
   filters, range selection and bulk actions.
 * **Create / drop PDBs**: TDE wallet toggle, drop-recreate / skip / abort for existing PDBs, every drop
-  confirmed by typing `DELETE` against the exact list.
+  confirmed by typing `DELETE` against the exact list. Dropping selected PDBs from the PDBs page has an
+  "Include datafiles" checkbox (off by default: `KEEP DATAFILES`, which Oracle allows only for unplugged
+  PDBs, ORA-65179 otherwise; on: `INCLUDING DATAFILES`).
 * **Load SOE**: pre-flight, parallel loads with a limit, resume keyed by `con_uid`, keep-going, force,
   retry failed, import of `create_swingbench.sh` markers.
 * **Increase SOE**: grow existing schemas with `sbutil -soe -dup N -parallel P`, one schema or many

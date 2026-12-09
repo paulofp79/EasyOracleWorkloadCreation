@@ -142,6 +142,7 @@ export interface Plan {
   not_open?: string[];
   existing?: { name: string; con_uid: string; rw_instances: number }[];
   drop_token?: string | null;
+  include_datafiles?: boolean;
   to_create?: number;
   sql_preview?: string;
   blocked?: boolean;

@@ -311,6 +311,7 @@ input.num { width: 4.5rem; }
 .danger-box { border: 1px solid var(--fail); border-left-width: 4px; background: var(--fail-bg); border-radius: 8px; padding: .75rem;
   margin: .5rem 0 .75rem; display: flex; flex-direction: column; gap: .5rem; }
 .danger-box p { margin: 0; color: var(--fail); }
+.danger-box .danger-title { font-weight: 700; font-size: 1.05rem; letter-spacing: .02em; }
 .namelist { display: flex; flex-wrap: wrap; gap: .25rem .6rem; max-height: 7.5rem; overflow-y: auto; padding: .4rem;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px; margin-bottom: .5rem; }
 .radio-row { display: flex; flex-direction: column; gap: .35rem; }

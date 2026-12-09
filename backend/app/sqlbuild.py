@@ -111,8 +111,9 @@ EXIT
 """
 
 
-def drop_pdb_block(pdb: str, rac: bool) -> str:
-    """create_pdbs.sh drop block: close the PDB where it is open, then drop it including datafiles."""
+def drop_pdb_block(pdb: str, rac: bool, include_datafiles: bool = True) -> str:
+    """create_pdbs.sh drop block: close the PDB where it is open, then drop it including (or keeping) datafiles."""
+    files = "INCLUDING DATAFILES" if include_datafiles else "KEEP DATAFILES"
     close = f"ALTER PLUGGABLE DATABASE {pdb} CLOSE IMMEDIATE INSTANCES=ALL" if rac else \
         f"ALTER PLUGGABLE DATABASE {pdb} CLOSE IMMEDIATE"
     return f"""DECLARE
@@ -131,14 +132,14 @@ BEGIN
 END;
 /
 
-DROP PLUGGABLE DATABASE {pdb} INCLUDING DATAFILES;
+DROP PLUGGABLE DATABASE {pdb} {files};
 
 """
 
 
-def drop_pdb_sql(pdb: str, rac: bool) -> str:
+def drop_pdb_sql(pdb: str, rac: bool, include_datafiles: bool = True) -> str:
     """One PDB per sqlplus session (the script batches them in one file; same statements)."""
-    return "WHENEVER OSERROR EXIT FAILURE\nWHENEVER SQLERROR EXIT SQL.SQLCODE\n" + drop_pdb_block(pdb, rac) + "EXIT\n"
+    return "WHENEVER OSERROR EXIT FAILURE\nWHENEVER SQLERROR EXIT SQL.SQLCODE\n" + drop_pdb_block(pdb, rac, include_datafiles) + "EXIT\n"
 
 
 def soe_setup_sql(pdb: str, soe_password: str, user: str = "soe") -> str:

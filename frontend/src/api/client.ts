@@ -205,6 +205,18 @@ export interface AuthState { auth_enabled: boolean; user: string | null; tls: bo
 export interface AppUser { username: string; role: Role; created_at: string; updated_at: string; me: boolean }
 export interface UserList { users: AppUser[]; admins: number }
 
+/** Per-second charbench figures: `points` rows follow `columns` (t is epoch seconds). */
+export interface Stats {
+  available: boolean;
+  live: boolean;
+  names: string[];
+  labels: Record<string, string>;
+  columns: string[];
+  points: number[][];
+  pdbs?: number;
+  utc_offset_s: number;
+}
+
 export const api = {
   authState: () => request<AuthState>("GET", "/api/auth/state"),
   login: (username: string, password: string) => request<{ user: string; csrf: string }>("POST", "/api/auth/login", { username, password }),
@@ -267,4 +279,6 @@ export const api = {
     request<{ files: LogFile[]; file: number; lines: string[] }>(
       "GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/log?file=${file}&tail=${tail}`),
   runLog: (id: string) => request<{ lines: string[] }>("GET", `/api/runs/${id}/log?tail=1000`),
+  /** path: /api/runs/{id}/stats or /api/runs/{id}/items/{pdb}/stats */
+  stats: (path: string, after?: number) => request<Stats>("GET", after != null ? `${path}?after=${after}` : path),
 };

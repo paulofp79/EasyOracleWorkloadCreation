@@ -375,3 +375,31 @@ a.btn { text-decoration: none; display: inline-block; }
 @media (max-width: 700px) {
   .users-table .hide-narrow { display: none; }
 }
+
+/* ---- throughput charts (charbench per-second figures) ------------------------------------------ */
+.throughput .kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.throughput .kpi { padding: 8px 10px; }
+.throughput .kpi .v { font-size: 19px; }
+.throughput.compact { margin-bottom: 0; flex-shrink: 0; }
+.throughput.compact .kpis { grid-template-columns: repeat(2, 1fr); }
+.live-dot { color: var(--pass); }
+.chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.chart-bar .seg button { padding: 3px 10px; font-size: 12.5px; }
+.chart-title { margin: 2px 0 2px; }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; overflow: visible; outline: none; touch-action: pan-y; }
+.chart svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.chart-grid { stroke: var(--grid); stroke-width: 1; }
+.chart-axis { stroke: var(--axis); stroke-width: 1; }
+.chart-crosshair { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart-tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-tip { position: absolute; transform: translateX(-50%); pointer-events: none; white-space: nowrap; z-index: 2;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+.chart-tip strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.multiples { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 14px; }
+.compact .multiples { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.multiple { min-width: 0; }
+.multiple-head { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; white-space: nowrap; }
+.multiple-head > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.stats-table { max-height: 22rem; overflow: auto; }

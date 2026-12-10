@@ -85,3 +85,81 @@ Live-reload development: `make dev-backend` and `make dev-frontend`, then http:/
 | `ORCH_MODE` | `real` | `simulate` uses the stubs in `tools/stubs` |
 | `ORCH_HOME` | source checkout | directory holding `frontend/dist` and `tools/stubs` (installed-wheel layouts only) |
 | `ORCH_SIM_SCENARIO` | `tools/stubs/scenario.json` | simulation scenario |
+
+## Querying the database
+
+Everything the app keeps (profiles, logins, run history, SOE-loaded markers, last connection checks,
+audit log) is in one SQLite file, owned by the user the service runs as (normally `oracle`):
+
+```
+~/.pdb-orchestrator/orchestrator.db      # or the path in ORCH_DB (/etc/pdb-orchestrator/orchestrator.env)
+```
+
+`var/sim/orchestrator.db` in the checkout holds the data of simulation mode. Do not delete, move or copy
+the `orchestrator.db-wal` and `orchestrator.db-shm` files next to it on their own: SQLite uses them while
+the app runs.
+
+Install the `sqlite3` command once as root (the package is `sqlite`; add
+`--disablerepo=<repo>` if an unreachable repository makes yum fail):
+
+```bash
+dnf install -y sqlite
+```
+
+Then, as `oracle`:
+
+```bash
+sqlite3 -header -column ~/.pdb-orchestrator/orchestrator.db
+```
+
+```sql
+.tables                -- audit_log  last_checks  profiles  run_items  runs  soe_markers  users
+.schema soe_markers    -- columns of one table
+.quit
+```
+
+| Table | Contents |
+|---|---|
+| `profiles` | saved profiles (parameters only, never passwords) |
+| `runs` | one row per run: `type` (create, drop, load, increase, check, workload), `status`, times, summary |
+| `run_items` | one row per PDB in a run: state, instance, exit code, error count, first error |
+| `soe_markers` | SOE schemas known to be loaded: PDB, schema user, `con_uid`, time, run, scale, tablespace |
+| `last_checks` | last connection check per PDB |
+| `audit_log` | logins, starts, stops, drops, Kill leftovers, profile, password and user changes |
+| `users` | web logins with role; passwords only as scrypt hashes |
+
+Query examples (one-shot from the shell; drop the quotes to type them at the `sqlite>` prompt):
+
+```bash
+DB=~/.pdb-orchestrator/orchestrator.db
+
+# last 10 runs
+sqlite3 -header -column $DB "SELECT id, type, status, created_at, ended_at, message FROM runs ORDER BY created_at DESC LIMIT 10;"
+
+# SOE schemas loaded, and how many PDBs have each
+sqlite3 -header -column $DB "SELECT * FROM soe_markers ORDER BY pdb, schema_user;"
+sqlite3 -header -column $DB "SELECT schema_user, COUNT(*) AS pdbs FROM soe_markers GROUP BY schema_user;"
+
+# per-PDB result of one run (replace the id)
+sqlite3 -header -column $DB "SELECT pdb, state, instance, exit_code, error_count, first_error FROM run_items WHERE run_id = '<run id>' ORDER BY ord;"
+
+# PDBs whose last connection check did not succeed
+sqlite3 -header -column $DB "SELECT pdb, status, detail, checked_at FROM last_checks WHERE status <> 'OK' ORDER BY pdb;"
+
+# latest audit entries
+sqlite3 -header -column $DB "SELECT ts, actor, action, run_id FROM audit_log ORDER BY id DESC LIMIT 20;"
+
+# export a query to CSV
+sqlite3 -header -csv $DB "SELECT * FROM runs ORDER BY created_at;" > runs.csv
+```
+
+Without the `sqlite3` command, Python's built-in module does the same:
+
+```bash
+python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); [print(r) for r in c.execute(sys.argv[2])]" \
+  ~/.pdb-orchestrator/orchestrator.db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+```
+
+Only read (`SELECT`) while the app is running: reads are safe next to it (WAL mode), but hand-made
+changes can break run history or SOE markers. To experiment, query a copy made with the backup command
+in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#data-and-backups).

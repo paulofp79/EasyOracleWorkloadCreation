@@ -109,6 +109,14 @@ Load SOE → **Schema prefix** `BATCH1` creates and loads user `BATCH1_SOE` next
 same prefix on Check connections and Run workload to drive that schema. The PDBs page lists the schemas
 loaded in each PDB.
 
+## Schema sizes on the PDBs page
+
+The **SOE size (GB)** column is the sum of `bytes` in `CDB_SEGMENTS` for every `SOE` and `<PREFIX>_SOE`
+schema in the PDB (also schemas this tool did not load); the tooltip shows each schema. It is one query from
+the root, run when the page opens and again on **Refresh** (not on auto-refresh). `CDB_SEGMENTS` only sees
+PDBs open on the instance the query runs on: a PDB that is mounted, or open only on another RAC instance,
+shows `n/a`. `—` means the PDB is open and has no SOE schema.
+
 ## Increasing existing SOE schemas
 
 **Increase SOE** runs, for every picked schema in every PDB of the range (or the PDBs selected on the

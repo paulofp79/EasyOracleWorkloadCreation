@@ -134,6 +134,13 @@ export interface Inventory {
   pdbs: InventoryPdb[];
 }
 
+/** SOE / <PREFIX>_SOE schema sizes per PDB. A PDB missing from `pdbs` was not open where the query ran. */
+export interface SchemaSizes {
+  prefix: string;
+  fetched_at: string;
+  pdbs: Record<string, { total_gb: number; schemas: { schema_user: string; gb: number }[] }>;
+}
+
 export interface Plan {
   type: string;
   pdbs: string[];
@@ -243,6 +250,8 @@ export const api = {
   envCheck: (profileId?: number) =>
     request<EnvCheck>("GET", profileId ? `/api/env-check?profile_id=${profileId}` : "/api/env-check"),
   pdbs: (prefix?: string) => request<Inventory>("GET", prefix ? `/api/pdbs?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs"),
+  pdbSizes: (prefix?: string) =>
+    request<SchemaSizes>("GET", prefix ? `/api/pdbs/sizes?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs/sizes"),
   plan: (type: string, params: Record<string, unknown>) =>
     request<{ plan: Plan; params: Params }>("POST", "/api/runs", { type, params, dry_run: true }),
   startRun: (type: string, params: Record<string, unknown>, secrets: Record<string, string>) =>

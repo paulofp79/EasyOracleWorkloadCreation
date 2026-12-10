@@ -403,3 +403,4 @@ a.btn { text-decoration: none; display: inline-block; }
 .multiple-head { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; white-space: nowrap; }
 .multiple-head > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .stats-table { max-height: 22rem; overflow: auto; }
+.vrow .num { padding-right: 1.25rem; }

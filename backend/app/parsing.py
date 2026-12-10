@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .sqlbuild import PDB_TOKEN, SOE_CHECK_TOKEN
+from .sqlbuild import PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
 TIMEOUT_CODES = (124, 137)          # GNU timeout / SIGKILL, as the script checks
@@ -77,6 +77,26 @@ def parse_inventory(output: str) -> dict[str, PdbRow]:
             row.rw_instances += 1
         row.restricted = row.restricted or restricted.upper() == "YES"
     return pdbs
+
+
+def parse_schema_sizes(output: str) -> tuple[dict[str, dict[str, int]], set[str]]:
+    """SEG|pdb|owner|bytes and SEGOPEN|pdb lines -> ({pdb: {owner: bytes}}, {pdbs that were looked at})."""
+    sizes: dict[str, dict[str, int]] = {}
+    opened: set[str] = set()
+    for line in output.splitlines():
+        if line.startswith(SEG_OPEN_TOKEN):
+            name = line[len(SEG_OPEN_TOKEN):].strip()
+            if name:
+                opened.add(name)
+            continue
+        if not line.startswith(SEG_TOKEN):
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) != 4 or not parts[1] or not parts[2] or not parts[3].isdigit():
+            continue
+        per = sizes.setdefault(parts[1], {})
+        per[parts[2]] = per.get(parts[2], 0) + int(parts[3])
+    return sizes, opened
 
 
 def parse_preflight(output: str) -> dict[str, tuple[str, int]]:

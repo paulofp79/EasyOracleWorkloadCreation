@@ -7,6 +7,7 @@
 import os
 import re
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _simlib as sim  # noqa: E402
@@ -35,6 +36,7 @@ PATTERNS = [
     ("grant", re.compile(r"GRANT\s+DBA\s+TO\s+(\w+)", re.I)),
     ("env", re.compile(r"'ENV_CHECK\|'")),
     ("token", re.compile(r"'SYSDBA_'\s*\|\|\s*'SESSION_OK'")),
+    ("schema_sizes", re.compile(r"'SEG\|'.*?LIKE\s+'([A-Za-z0-9_]+)%'", re.I | re.S)),
     ("inventory_detail", re.compile(r"'PDB\|'.*?LIKE\s+'([A-Za-z0-9_]+)%'", re.I | re.S)),
     ("inventory", re.compile(r"FROM\s+gv\$pdbs\s+WHERE\s+name\s+LIKE\s+'([A-Za-z0-9_]+)%'", re.I)),
 ]
@@ -82,6 +84,18 @@ def handle(kind, m, ctx):
                     p = st["pdbs"][name]
                     for i, mode in enumerate(p["open"]):
                         sim.out("PDB|%s|%s|%d|%s|%s|NO" % (name, p["con_uid"], i + 1, mode, instances[i]))
+        return
+    if kind == "schema_sizes":
+        # CDB_SEGMENTS sees only PDBs open on this instance (the first one); sizes are fixed per PDB and schema.
+        prefix = m.group(1).upper()
+        with sim.locked_state() as st:
+            names = [n for n in sorted(st["pdbs"]) if n.startswith(prefix) and st["pdbs"][n]["open"][0] != "MOUNTED"]
+            for name in names:
+                sim.out("SEGOPEN|%s" % name)
+            for name in names:
+                for schema in sorted(sim.schemas(st["pdbs"][name])):
+                    size = (1 << 30) + zlib.crc32(("%s:%s" % (name, schema)).encode()) % (3 << 30)
+                    sim.out("SEG|%s|%s|%d" % (name, schema, size))
         return
     if kind == "plsql":
         # The drop helper block: close the PDB if it is open anywhere.

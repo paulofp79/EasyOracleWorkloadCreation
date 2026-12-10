@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError, type InventoryPdb } from "../api/client";
+import { api, ApiError, type InventoryPdb, type SchemaSizes } from "../api/client";
 import { fmtTime } from "../components/states";
 
 const MODE_SHORT: Record<string, string> = { "READ WRITE": "RW", "READ ONLY": "RO", MOUNTED: "MNT", MIGRATE: "MIG" };
@@ -27,13 +27,33 @@ function matches(p: InventoryPdb, f: StateFilter): boolean {
   }
 }
 
-const COLS = "2rem 7.5rem 7rem minmax(13.5rem, 1.2fr) minmax(9rem, 1fr) minmax(14rem, 2.3fr) 10.5rem";
+const COLS = "2rem 7.5rem 7rem minmax(13.5rem, 1.2fr) minmax(9rem, 1fr) 7.5rem minmax(14rem, 2.3fr) 10.5rem";
 const ROW_H = 34;
+const gb = (n: number) => n.toFixed(2);
+
+/** One cell of the "SOE size (GB)" column: total over SOE / <PREFIX>_SOE schemas, per-schema detail in the tooltip. */
+function SizeCell({ name, sizes, loading }: { name: string; sizes?: SchemaSizes; loading: boolean }) {
+  if (!sizes) return <span role="cell" className="num small muted">{loading ? "…" : ""}</span>;
+  const s = sizes.pdbs[name];
+  if (!s) {
+    return <span role="cell" className="num small muted" title="Not open on the instance that was queried (CDB_SEGMENTS cannot see it)">n/a</span>;
+  }
+  const title = [...s.schemas.map((x) => `${x.schema_user}: ${gb(x.gb)} GB`), `read ${fmtTime(sizes.fetched_at)}`].join("\n");
+  return (
+    <span role="cell" className="num small mono" title={s.schemas.length ? title : `No SOE schema · read ${fmtTime(sizes.fetched_at)}`}>
+      {s.schemas.length ? gb(s.total_gb) : <span className="muted">—</span>}
+    </span>
+  );
+}
 
 export default function Pdbs() {
   const navigate = useNavigate();
   const [auto, setAuto] = useState(false);
   const inv = useQuery({ queryKey: ["pdbs"], queryFn: () => api.pdbs(), refetchInterval: auto ? 30_000 : false });
+  // Slower than the inventory (CDB_SEGMENTS over every open PDB): loads on its own, reruns only on Refresh.
+  const sizes = useQuery({ queryKey: ["pdb-sizes"], queryFn: () => api.pdbSizes(), staleTime: Infinity,
+                           refetchOnWindowFocus: false, retry: false });
+  const refreshing = inv.isFetching || sizes.isFetching;
   const [text, setText] = useState("");
   const [first, setFirst] = useState("");
   const [last, setLast] = useState("");
@@ -66,6 +86,7 @@ export default function Pdbs() {
     });
     setAnchor(idx);
   };
+  const shownTotal = rows.reduce((t, r) => t + (sizes.data?.pdbs[r.name]?.total_gb ?? 0), 0);
   const allShownSelected = rows.length > 0 && rows.every((r) => selected.has(r.name));
   const selectedNames = (inv.data?.pdbs ?? []).filter((p) => selected.has(p.name)).map((p) => p.name);
 
@@ -75,7 +96,9 @@ export default function Pdbs() {
         <h1>PDBs {inv.data && <span className="muted small">prefix {inv.data.prefix} · {inv.data.pdbs.length} found</span>}</h1>
         <div className="actions">
           <label className="small"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> auto-refresh 30 s</label>
-          <button className="btn" onClick={() => inv.refetch()} disabled={inv.isFetching}>{inv.isFetching ? "Refreshing…" : "Refresh"}</button>
+          <button className="btn" onClick={() => { inv.refetch(); sizes.refetch(); }} disabled={refreshing}>
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
         </div>
       </div>
       {inv.error && (
@@ -93,6 +116,8 @@ export default function Pdbs() {
           {FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <span className="muted small">{rows.length} shown</span>
+        {sizes.data && <span className="muted small">SOE total {gb(shownTotal)} GB</span>}
+        {sizes.error && <span className="muted small" title={(sizes.error as Error).message}>Schema sizes unavailable</span>}
         <div className="spacer" />
         {inv.data && <span className="muted small">read {fmtTime(inv.data.fetched_at)}</span>}
       </div>
@@ -127,6 +152,7 @@ export default function Pdbs() {
           <span role="columnheader">CON_UID</span>
           <span role="columnheader">Open mode / instance</span>
           <span role="columnheader">Schemas</span>
+          <span role="columnheader" className="num" title="SOE and <PREFIX>_SOE schemas, from CDB_SEGMENTS">SOE size (GB)</span>
           <span role="columnheader">Last connection check</span>
           <span role="columnheader">Checked</span>
         </div>
@@ -161,6 +187,7 @@ export default function Pdbs() {
                     ) : p.soe_marker_stale ? <span className="text-warn" title={`Loaded into an earlier PDB with the same name: ${p.soe_stale_schemas.join(", ")}`}>! stale</span>
                       : <span className="muted">—</span>}
                   </span>
+                  <SizeCell name={p.name} sizes={sizes.data} loading={sizes.isFetching} />
                   <span role="cell" className="small mono ellipsis" title={lc?.detail}>
                     {lc ? (lc.status === "OK"
                       ? <span className="text-ok">✓ OK {lc.instance}{lc.schema_user && lc.schema_user !== "SOE" ? ` · ${lc.schema_user}` : ""}</span>

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 ENV_CHECK_TOKEN = "ENV_CHECK|"
 PDB_TOKEN = "PDB|"
+SEG_TOKEN = "SEG|"
+SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
@@ -58,6 +60,31 @@ FROM   gv$pdbs p
 JOIN   gv$instance i ON i.inst_id = p.inst_id
 WHERE  p.name LIKE '{prefix}%'
 ORDER  BY p.name, p.inst_id;
+
+EXIT
+"""
+
+
+def schema_sizes_sql(prefix: str) -> str:
+    """PDBs page: bytes per Swingbench schema (SOE or <PREFIX>_SOE) in every PDB of the prefix, one query from root.
+
+    CDB_SEGMENTS only sees PDBs open on this instance; SEGOPEN lines name them, so a PDB with no SOE schema
+    can be told apart from one that was not looked at.
+    """
+    return _HEADER + f"""
+SELECT 'SEGOPEN|' || name
+FROM   v$pdbs
+WHERE  name LIKE '{prefix}%'
+AND    open_mode LIKE 'READ%'
+ORDER  BY name;
+
+SELECT 'SEG|' || p.name || '|' || s.owner || '|' || SUM(s.bytes)
+FROM   cdb_segments s
+JOIN   v$pdbs p ON p.con_id = s.con_id
+WHERE  p.name LIKE '{prefix}%'
+AND    (s.owner = 'SOE' OR s.owner LIKE '%\\_SOE' ESCAPE '\\')
+GROUP  BY p.name, s.owner
+ORDER  BY p.name, s.owner;
 
 EXIT
 """

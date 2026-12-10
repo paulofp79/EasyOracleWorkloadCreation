@@ -16,8 +16,8 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
 
 ## What it does
 
-* **PDBs**: inventory from `gv$pdbs` (open mode per instance, last connection check, SOE loaded),
-  filters, range selection and bulk actions.
+* **PDBs**: inventory from `gv$pdbs` (open mode per instance, last connection check, SOE loaded,
+  size in GB of the `SOE` / `<PREFIX>_SOE` schemas from `CDB_SEGMENTS`), filters, range selection and bulk actions.
 * **Create / drop PDBs**: TDE wallet toggle, drop-recreate / skip / abort for existing PDBs, every drop
   confirmed by typing `DELETE` against the exact list. Dropping selected PDBs from the PDBs page has an
   "Include datafiles" checkbox (off by default: `KEEP DATAFILES`, which Oracle allows only for unplugged

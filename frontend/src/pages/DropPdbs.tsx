@@ -5,6 +5,8 @@ import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import DropConfirm from "../components/DropConfirm";
 import { FormField } from "../components/FormField";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
 
@@ -74,11 +76,12 @@ export default function DropPdbs() {
         <fieldset>
           <legend>PDBs</legend>
           <div className="fields">
-            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={allErrors.prefix} onChange={(v) => set("prefix", v)} />
-            {!pdbs && <FormField name="first" label="First" value={values.first} error={allErrors.first} onChange={(v) => set("first", v)} />}
-            {!pdbs && <FormField name="last" label="Last" value={values.last} error={allErrors.last} onChange={(v) => set("last", v)} />}
+            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={allErrors.prefix} info={infoFor("drop", "prefix")} onChange={(v) => set("prefix", v)} />
+            {!pdbs && <FormField name="first" label="First" value={values.first} error={allErrors.first} info={infoFor("drop", "first")} onChange={(v) => set("first", v)} />}
+            {!pdbs && <FormField name="last" label="Last" value={values.last} error={allErrors.last} info={infoFor("drop", "last")} onChange={(v) => set("last", v)} />}
             <div className="field field-check">
               <label><input type="checkbox" checked={rac} onChange={(e) => { setRac(e.target.checked); setPlan(null); }} /> RAC CDB</label>
+              <InfoTip text={FIELD_INFO.rac_cdb} label="RAC CDB" />
               <small className="hint">{rac ? "CLOSE IMMEDIATE INSTANCES=ALL" : "CLOSE IMMEDIATE"}</small>
             </div>
             <div className="field field-check">
@@ -86,12 +89,13 @@ export default function DropPdbs() {
                 <input type="checkbox" checked={includeDatafiles}
                        onChange={(e) => { setIncludeDatafiles(e.target.checked); setPlan(null); }} /> Include datafiles
               </label>
+              <InfoTip text={FIELD_INFO.include_datafiles} label="Include datafiles" />
               <small className="hint">
                 {includeDatafiles ? <span className="text-fail">INCLUDING DATAFILES: files are deleted</span>
                   : "KEEP DATAFILES: PDB must be unplugged first, else ORA-65179"}
               </small>
             </div>
-            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={allErrors.log_dir} wide onChange={(v) => set("log_dir", v)} />
+            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={allErrors.log_dir} wide info={infoFor("drop", "log_dir")} onChange={(v) => set("log_dir", v)} />
           </div>
         </fieldset>
         {plan && (

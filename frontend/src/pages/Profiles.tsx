@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type FieldMeta, type Params, type Profile } from "../api/client";
-import { FIELD_UI, GROUPS } from "../fields";
+import { InfoTip, LabelInfo } from "../components/InfoTip";
+import { FIELD_INFO, FIELD_UI, GROUPS } from "../fields";
 import { RULES, validateParams } from "../validators";
 
 type Draft = { id: number | null; name: string; params: Params };
@@ -15,6 +16,8 @@ function Field({ name, meta, value, error, onChange }: {
 }) {
   const ui = FIELD_UI[name] ?? { label: name, group: "Other" };
   const id = `f-${name}`;
+  const info = FIELD_INFO[name];
+  const tip = info ? <InfoTip text={info} label={ui.label} /> : null;
   if (meta.rule === "boolean") {
     return (
       <div className="field field-check">
@@ -22,6 +25,7 @@ function Field({ name, meta, value, error, onChange }: {
           <input id={id} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
           {ui.label}
         </label>
+        {tip}
         {ui.hint && <small className="hint">{ui.hint}</small>}
       </div>
     );
@@ -29,7 +33,7 @@ function Field({ name, meta, value, error, onChange }: {
   if (meta.rule === "cdb_connect") {
     return (
       <div className={`field field-wide${error ? " has-error" : ""}`}>
-        <label htmlFor={id}>{ui.label}</label>
+        <LabelInfo htmlFor={id} label={ui.label} info={info} />
         <select id={id} value={String(value ?? "local")} onChange={(e) => onChange(e.target.value)}>
           <option value="local">Local: sqlplus / as sysdba (the app runs on a database node)</option>
           <option value="remote">Remote: sqlplus sys@//SCAN:port/CDB-service as sysdba (separate app server)</option>
@@ -41,10 +45,13 @@ function Field({ name, meta, value, error, onChange }: {
   const wide = meta.rule === "abs_path" || name === "scan_host" || name === "cdb_service";
   return (
     <div className={`field${wide ? " field-wide" : ""}${error ? " has-error" : ""}`}>
-      <label htmlFor={id}>
-        {ui.label}
-        {ui.unit && <span className="muted"> ({ui.unit})</span>}
-      </label>
+      <span className="label-row">
+        <label htmlFor={id}>
+          {ui.label}
+          {ui.unit && <span className="muted"> ({ui.unit})</span>}
+        </label>
+        {tip}
+      </span>
       <input id={id} className="mono" value={String(value ?? "")} spellCheck={false} autoComplete="off"
              aria-invalid={!!error} aria-describedby={error ? `${id}-err` : undefined}
              onChange={(e) => onChange(e.target.value)} />
@@ -146,7 +153,7 @@ export default function Profiles() {
 
         <form className="card editor" onSubmit={(e) => { e.preventDefault(); if (!hasErrors) save.mutate(draft); }}>
           <div className={`field${errors.name ? " has-error" : ""}`}>
-            <label htmlFor="f-name">Profile name</label>
+            <LabelInfo htmlFor="f-name" label="Profile name" info={FIELD_INFO.profile_name} />
             <input id="f-name" value={draft.name} autoComplete="off"
                    onChange={(e) => { setServerErrors(({ name: _n, ...r }) => r); setDraft({ ...draft, name: e.target.value }); }} />
             {errors.name && <small className="field-error">{errors.name}</small>}

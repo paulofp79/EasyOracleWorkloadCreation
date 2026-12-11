@@ -6,6 +6,8 @@ import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
 import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 
 // field, label, rule, profile field, unit, hint
 const FIELDS: [string, string, string, string, string?, string?][] = [
@@ -133,25 +135,28 @@ export default function LoadSoe() {
               f === "schema_prefix" ? (
                 <div key={f} className="field-group">
                   <FormField name={f} label={label} value={values[f]} error={errors[f]}
-                             hint={`Schema user: ${schema}${prefixUp ? "" : " (empty = the scripts' SOE)"}`}
+                             hint={`Schema user: ${schema}${prefixUp ? "" : " (empty = the scripts' SOE)"}`} info={infoFor("load", f)}
                              onChange={setPrefix} />
                   {prefixUp && (
                     <div className="field field-check">
                       <label><input type="checkbox" checked={ownTbs} onChange={(e) => toggleOwn(e.target.checked)} /> Own tablespace for this schema</label>
+                      <InfoTip text={FIELD_INFO.own_tablespace} label="Own tablespace for this schema" />
                       <small className="hint">{ownTbs ? `${values.tablespace} (created by oewizard)` : `Shares ${values.tablespace} with other schemas`}</small>
                     </div>
                   )}
                 </div>
               ) :
-              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
+              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("load", f)}
                          wide={WIDE.has(f)} onChange={(v) => set(f, v)} />
             ))}
             <div className="field field-check">
               <label><input type="checkbox" checked={keepGoing} onChange={(e) => { setKeepGoing(e.target.checked); reset(); }} /> Keep going after a failure</label>
+              <InfoTip text={FIELD_INFO.keep_going} label="Keep going after a failure" />
               <small className="hint">Off: finish running loads, start no new ones</small>
             </div>
             <div className="field field-check">
               <label><input type="checkbox" checked={force} onChange={(e) => { setForce(e.target.checked); setForceOk(false); reset(); }} /> Force reload</label>
+              <InfoTip text={FIELD_INFO.force} label="Force reload" />
               <small className="hint">Also load PDBs already loaded by this tool</small>
             </div>
           </div>
@@ -160,9 +165,10 @@ export default function LoadSoe() {
           <legend>Credentials</legend>
           <div className="fields">
             <FormField name="soe_password" label={`${schema} password`} type="password" value={soePw} error={errors.soe_password}
-                       autoComplete="new-password" onChange={(v) => { setSoePw(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
+                       autoComplete="new-password" info={FIELD_INFO.soe_password_load}
+                       onChange={(v) => { setSoePw(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
             <FormField name="sys_password" label="SYS password (oewizard -dbap)" type="password" value={sysPw}
-                       error={errors.sys_password} autoComplete="new-password"
+                       error={errors.sys_password} autoComplete="new-password" info={FIELD_INFO.sys_password_load}
                        hint={sysFromSession ? "Leave empty to use the SYS password of this browser session" : undefined}
                        onChange={(v) => { setSysPw(v); setServerErrors(({ sys_password: _x, ...r }) => r); }} />
           </div>

@@ -404,3 +404,26 @@ a.btn { text-decoration: none; display: inline-block; }
 .multiple-head > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .stats-table { max-height: 22rem; overflow: auto; }
 .vrow .num { padding-right: 1.25rem; }
+
+/* Info buttons beside field labels (components/InfoTip.tsx) */
+.label-row { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.field > .label-row { display: flex; }
+.info-tip {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; padding: 0; margin: 0; border-radius: 50%;
+  border: 1px solid var(--axis); background: var(--surface); color: var(--ink-2);
+  font: italic 650 10px/1 Georgia, "Times New Roman", serif; cursor: help; vertical-align: middle;
+}
+.info-tip:hover, .info-tip.open { border-color: var(--accent); color: var(--accent); }
+.info-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+legend .info-tip { margin-left: 2px; position: relative; top: -1px; }
+.info-tip-bubble {
+  position: fixed; z-index: 1000; max-width: min(22rem, calc(100vw - 16px)); padding: 8px 10px;
+  border-radius: 8px; background: var(--ink); color: var(--page); box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+  font-size: 12.5px; font-weight: 400; font-style: normal; line-height: 1.45; text-align: left;
+  white-space: normal; pointer-events: auto;
+}
+/* checkbox fields: label and info button on one line, hint below */
+.field-check { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; padding-top: 1.3rem; }
+.field-check label { padding-top: 0; }
+.field-check > small { flex-basis: 100%; }

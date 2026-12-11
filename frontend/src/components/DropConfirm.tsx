@@ -1,3 +1,6 @@
+import { FIELD_INFO } from "../fields";
+import { LabelInfo } from "./InfoTip";
+
 /** ATTENTION block: the exact list of PDBs that will be dropped plus the type-DELETE confirmation. */
 export default function DropConfirm({ pdbs, includeDatafiles = true, value, onChange, error }: {
   pdbs: { name: string; con_uid: string }[];
@@ -26,7 +29,7 @@ export default function DropConfirm({ pdbs, includeDatafiles = true, value, onCh
         ))}
       </div>
       <div className={`field${error ? " has-error" : ""}`} style={{ maxWidth: "18rem" }}>
-        <label htmlFor="confirm-delete">Type DELETE to confirm</label>
+        <LabelInfo htmlFor="confirm-delete" label="Type DELETE to confirm" info={FIELD_INFO.confirm_delete} />
         <input id="confirm-delete" className="mono" value={value} autoComplete="off" spellCheck={false}
                onChange={(e) => onChange(e.target.value)} aria-invalid={!!error} />
         {error && <small className="field-error">{error}</small>}

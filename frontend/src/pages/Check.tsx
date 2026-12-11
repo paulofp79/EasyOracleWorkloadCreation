@@ -5,6 +5,7 @@ import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
 import { validateParams } from "../validators";
+import { FIELD_INFO, infoFor } from "../fields";
 
 // form field -> [label, rule, profile field, unit?, hint?]
 const FIELDS: [string, string, string, string, string?, string?][] = [
@@ -92,7 +93,7 @@ export default function Check() {
           <legend>PDBs and connection</legend>
           <div className="fields">
             {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
-              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
+              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("check", f)}
                          wide={f === "log_dir" || f === "scan_host"} onChange={(v) => set(f, v)} />
             ))}
           </div>
@@ -101,7 +102,7 @@ export default function Check() {
           <legend>Credentials</legend>
           <div className="fields">
             <FormField name="soe_password" label="SOE password" type="password" value={password}
-                       error={errors.soe_password} autoComplete="new-password"
+                       error={errors.soe_password} autoComplete="new-password" info={FIELD_INFO.soe_password_check}
                        hint="Sent once, kept in server memory for this run only, passed to sqlplus on stdin."
                        onChange={(v) => { setPassword(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
           </div>

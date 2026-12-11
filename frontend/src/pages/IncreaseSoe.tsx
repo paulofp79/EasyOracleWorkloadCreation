@@ -6,6 +6,8 @@ import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
 import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 
 // field, label, rule, profile field, unit, hint
 const FIELDS: [string, string, string, string, string?, string?][] = [
@@ -126,7 +128,7 @@ export default function IncreaseSoe() {
           </div>
         )}
         <fieldset>
-          <legend>Schemas to increase</legend>
+          <legend>Schemas to increase <InfoTip text={FIELD_INFO.schemas} label="Schemas to increase" /></legend>
           <div className="fields">
             <div className="field field-wide">
               <div className="schema-picks" role="group" aria-label="Schemas">
@@ -144,7 +146,7 @@ export default function IncreaseSoe() {
                     Pick one schema or several: every picked schema is increased in every PDB of the range.
                   </small>}
             </div>
-            <FormField name="other_schemas" label="Other schemas" value={others} wide
+            <FormField name="other_schemas" label="Other schemas" value={others} wide info={FIELD_INFO.other_schemas}
                        hint="Comma-separated, e.g. BATCH3_SOE, BATCH4 (loaded outside this tool)"
                        onChange={(v) => { setOthers(v); reset(); setServerErrors(({ schemas: _x, ...r }) => r); }} />
           </div>
@@ -153,11 +155,12 @@ export default function IncreaseSoe() {
           <legend>PDBs, connection and sbutil</legend>
           <div className="fields">
             {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
-              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
+              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("increase", f)}
                          wide={WIDE.has(f)} onChange={(v) => set(f, v)} />
             ))}
             <div className="field field-check">
               <label><input type="checkbox" checked={keepGoing} onChange={(e) => { setKeepGoing(e.target.checked); reset(); }} /> Keep going after a failure</label>
+              <InfoTip text={FIELD_INFO.keep_going} label="Keep going after a failure" />
               <small className="hint">Off: finish running increases, start no new ones</small>
             </div>
           </div>
@@ -166,11 +169,11 @@ export default function IncreaseSoe() {
           <legend>Credentials</legend>
           <div className="fields">
             <FormField name="soe_password" label="Schema password (sbutil -p)" type="password" value={pw} error={errors.soe_password}
-                       autoComplete="new-password" hint="Same password for every picked schema"
+                       autoComplete="new-password" hint="Same password for every picked schema" info={FIELD_INFO.soe_password_increase}
                        onChange={(v) => { setPw(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
             {remote && (
               <FormField name="sys_password" label="SYS password (pre-flight)" type="password" value={sysPw}
-                         error={errors.sys_password} autoComplete="new-password"
+                         error={errors.sys_password} autoComplete="new-password" info={FIELD_INFO.sys_password_increase}
                          hint={sysFromSession ? "Leave empty to use the SYS password of this browser session" : "Checks that the PDBs are open"}
                          onChange={(v) => { setSysPw(v); setServerErrors(({ sys_password: _x, ...r }) => r); }} />
             )}

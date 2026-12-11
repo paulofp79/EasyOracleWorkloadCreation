@@ -3,6 +3,8 @@ import { useState } from "react";
 import { api, ApiError, type AppUser, type AuthState, type Role, type UserList } from "../api/client";
 import FormError from "../components/FormError";
 import { FormField } from "../components/FormField";
+import { LabelInfo } from "../components/InfoTip";
+import { FIELD_INFO } from "../fields";
 import { fmtTime } from "../components/states";
 import { passwordProblems, usernameProblem } from "../users";
 
@@ -43,10 +45,10 @@ function AddUser({ onDone }: { onDone: (list: UserList) => void }) {
     <form className="card" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!invalid) create.mutate(); }}>
       <div className="card-head"><h2>Add user</h2></div>
       <div className="fields">
-        <FormField name="new-username" label="User name" value={name} onChange={setName} error={shown.username}
+        <FormField name="new-username" label="User name" value={name} onChange={setName} error={shown.username} info={FIELD_INFO.new_username}
                    autoComplete="off" />
         <div className="field">
-          <label htmlFor="new-role">Role</label>
+          <LabelInfo htmlFor="new-role" label="Role" info={FIELD_INFO.role} />
           <select id="new-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             <option value="operator">Operator</option>
             <option value="admin">Admin</option>
@@ -54,9 +56,9 @@ function AddUser({ onDone }: { onDone: (list: UserList) => void }) {
           <small className="hint">{ROLE_HELP[role]}</small>
         </div>
         <FormField name="new-password" label="Password" type="password" value={pw} onChange={setPw}
-                   error={shown.password} hint="At least 10 characters" autoComplete="new-password" />
+                   error={shown.password} hint="At least 10 characters" autoComplete="new-password" info={FIELD_INFO.new_password} />
         <FormField name="new-repeat" label="Repeat password" type="password" value={repeat} onChange={setRepeat}
-                   error={shown.repeat} autoComplete="new-password" />
+                   error={shown.repeat} autoComplete="new-password" info={FIELD_INFO.repeat_password} />
       </div>
       {create.isError && <FormError text={errorText(create.error)} />}
       <div className="actions" style={{ marginTop: 10 }}>
@@ -83,9 +85,9 @@ function ResetPassword({ user, onDone, onCancel }: { user: string; onDone: (l: U
       <p className="small muted">New password for <strong>{user}</strong>. Their open sessions end.</p>
       <div className="fields">
         <FormField name={`reset-${user}`} label="New password" type="password" value={pw} onChange={setPw}
-                   error={shown.password} autoComplete="new-password" />
+                   error={shown.password} autoComplete="new-password" info={FIELD_INFO.new_password} />
         <FormField name={`reset-${user}-repeat`} label="Repeat" type="password" value={repeat} onChange={setRepeat}
-                   error={shown.repeat} autoComplete="new-password" />
+                   error={shown.repeat} autoComplete="new-password" info={FIELD_INFO.repeat_password} />
       </div>
       {save.isError && <FormError text={errorText(save.error)} />}
       <div className="actions">
@@ -103,7 +105,7 @@ function DeleteUser({ user, onDone, onCancel }: { user: string; onDone: (l: User
     <form className="row-panel danger-box" onSubmit={(e) => { e.preventDefault(); if (typed === user) del.mutate(); }}>
       <p><strong>Delete the login {user}?</strong> They are signed out at once. Their runs and audit entries stay.</p>
       <div className="field" style={{ maxWidth: "18rem" }}>
-        <label htmlFor={`del-${user}`}>Type the user name to confirm</label>
+        <LabelInfo htmlFor={`del-${user}`} label="Type the user name to confirm" info={FIELD_INFO.delete_user_confirm} />
         <input id={`del-${user}`} className="mono" value={typed} autoComplete="off" spellCheck={false}
                onChange={(e) => setTyped(e.target.value)} />
       </div>

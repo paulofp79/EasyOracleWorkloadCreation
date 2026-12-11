@@ -1,4 +1,6 @@
 import Logo from "../components/Logo";
+import { LabelInfo } from "../components/InfoTip";
+import { FIELD_INFO } from "../fields";
 import { useState } from "react";
 import { api } from "../api/client";
 
@@ -27,11 +29,11 @@ export default function Login({ onDone, tls }: { onDone: () => void; tls: boolea
         <div className="brand"><Logo size={26} /><span className="name">Easy Oracle Workload Creation</span></div>
         <p className="muted small">Sign in to manage PDBs and Swingbench workloads on this server.</p>
         <div className="field">
-          <label htmlFor="login-user">User</label>
+          <LabelInfo htmlFor="login-user" label="User" info={FIELD_INFO.login_user} />
           <input id="login-user" value={user} autoComplete="username" onChange={(e) => setUser(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="login-pw">Password</label>
+          <LabelInfo htmlFor="login-pw" label="Password" info={FIELD_INFO.login_password} />
           <input id="login-pw" type="password" value={pw} autoComplete="current-password" autoFocus
                  onChange={(e) => setPw(e.target.value)} />
         </div>

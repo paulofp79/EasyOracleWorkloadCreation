@@ -18,6 +18,7 @@ export const FIELD_UI: Record<string, FieldUi> = {
   rac_cdb: { label: "RAC CDB", group: "Create", hint: "OPEN/CLOSE … INSTANCES=ALL; off = OPEN + SAVE STATE" },
   create_first: { label: "First", group: "Create" },
   create_last: { label: "Last", group: "Create" },
+  create_parallel: { label: "PDBs at the same time", group: "Create", hint: "Default for Create PDBs (1 = one after another)" },
   load_first: { label: "First", group: "Load SOE" },
   load_last: { label: "Last", group: "Load SOE" },
   scale: { label: "Scale", group: "Load SOE" },
@@ -100,6 +101,10 @@ export const FIELD_INFO: Record<string, string> = {
     + "bigger and take longer.",
   sbutil_parallel: "Degree of parallelism sbutil uses inside the database for one schema (-parallel). Higher is "
     + "faster but puts more load on the CDB.",
+  create_parallel: "How many PDBs are created at the same time, each in its own sqlplus session. 1 creates them "
+    + "one after another, as create_pdbs.sh does; as soon as one finishes, the next one starts. After a failure no "
+    + "new PDB starts; the ones already running finish. Each CREATE PLUGGABLE DATABASE copies the seed's datafiles, "
+    + "so higher numbers put more I/O load on the storage.",
   grow_parallel: "How many sbutil processes run at the same time, one per schema in a PDB. 1 grows them one after "
     + "another; as soon as one finishes, the next one starts.",
   check_timeout: "Seconds to wait for one PDB's SOE login and check. A PDB that has not answered by then is "
@@ -176,7 +181,7 @@ export const FIELD_INFO: Record<string, string> = {
 type Page = "create" | "drop" | "load" | "increase" | "check" | "workload";
 
 const PAGE_INFO: Record<Page, Record<string, string>> = {
-  create: { first: rangeFirst("to create"), last: rangeLast("to create") },
+  create: { first: rangeFirst("to create"), last: rangeLast("to create"), parallel: FIELD_INFO.create_parallel },
   drop: { first: rangeFirst("to drop"), last: rangeLast("to drop") },
   load: { first: rangeFirst("to load SOE into"), last: rangeLast("to load SOE into") },
   increase: {

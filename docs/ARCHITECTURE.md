@@ -184,6 +184,7 @@ audit log records the logged-in user as actor.
 * Parameters: `schemas` (rule `schema_prefixes`: list of schema prefixes, `''` = SOE), range or `pdbs`,
   `dup`, `sbutil_parallel`, `parallel` (sliding window of sbutil processes), `keep_going`,
   `sbutil_path`. Profile fields `sbutil_path`, `sbutil_dup` (2), `sbutil_parallel` (32), `grow_parallel` (1).
+- Create PDBs: `parallel` (profile field `create_parallel`, default 1) PDBs are created at a time in a sliding window; after a failure no new PDB starts.
 * Items are (PDB, schema) pairs. With one schema the item is the PDB name; with several it is
   `PDBPP_001:BATCH1_SOE` (tiles show the schema under the number; logs are `PDBPP_001-BATCH1_SOE-*.log`).
 * Per item: login/table check (`check_sql`, 60 s), then sbutil. Pre-flight via SYSDBA as for Load SOE

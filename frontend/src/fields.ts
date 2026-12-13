@@ -56,6 +56,10 @@ const KEEP_GOING = "What happens when one PDB (or schema) fails. Ticked: the oth
   + "Unticked: the ones already running finish, but no new ones start, so you can look at the failure first.";
 
 export const FIELD_INFO: Record<string, string> = {
+  allow_sparse: "Before sbutil runs, each schema's customer IDs are checked. sbutil -dup copies the customers "
+    + "with all their gaps, and New Order then fails with ORA-01403 every time it picks a missing ID. "
+    + "Unticked: a schema where more than 5% of the ID range has no customer is not increased (reload it instead). "
+    + "Ticked: it is increased anyway and the warning is only logged.",
   // profile parameters
   prefix: "Start of every PDB name. The app adds an underscore and a 3-digit number, so prefix PDBPP and "
     + "number 7 give PDBPP_007. Letters, digits and underscore, starting with a letter, at most 26 characters; "

@@ -76,6 +76,7 @@ function Drawer({ runId, runType, item, live, onClose }: {
   const rows: [string, React.ReactNode][] = [
     ["State", <ItemBadge state={item.state} />],
     ["Check", item.check_status ? `${item.check_status}${item.check_detail ? ` — ${item.check_detail}` : ""}` : "—"],
+    ...(item.check_warning ? [["Warning", <span className="text-warn">{item.check_warning}</span>] as [string, React.ReactNode]] : []),
     ["Instance", item.instance ?? "—"],
     ["Detail", item.detail ?? "—"],
     ["Exit code", item.exit_code ?? "—"],
@@ -94,7 +95,7 @@ function Drawer({ runId, runType, item, live, onClose }: {
         {rows.map(([k, v]) => (
           <div key={k} style={{ display: "contents" }}>
             <dt>{k}</dt>
-            <dd className={k === "Detail" || k === "Check" ? "mono small" : undefined}>{v}</dd>
+            <dd className={k === "Detail" || k === "Check" || k === "Warning" ? "mono small" : undefined}>{v}</dd>
           </div>
         ))}
       </dl>
@@ -133,8 +134,10 @@ export default function RunDetail() {
     const t = text.trim().toUpperCase();
     return all.filter((it) =>
       (stateFilter === "all" || (stateFilter === "problems" ? ["failed", "cancelled", "not_started"].includes(it.state) : it.state === stateFilter)) &&
-      (!t || it.pdb.includes(t) || (it.detail ?? it.check_detail ?? "").toUpperCase().includes(t)));
+      (!t || it.pdb.includes(t) || (it.detail ?? it.check_detail ?? "").toUpperCase().includes(t)
+          || (it.check_warning ?? "").toUpperCase().includes(t)));
   }, [all, stateFilter, text]);
+  const warned = useMemo(() => all.filter((it) => it.check_warning), [all]);
 
   if (error) return <div className="card error-box">{error}</div>;
   if (!run) return <p className="muted">Loading run…</p>;
@@ -248,7 +251,8 @@ export default function RunDetail() {
                 <td><button className="linkbtn mono" onClick={() => setSelected(it.pdb)}>{it.pdb}</button></td>
                 <td><ItemBadge state={it.state} /></td>
                 <td className="mono">{it.instance ?? ""}</td>
-                <td className="mono small">{it.detail ?? (it.check_status === "OK" ? "" : it.check_detail) ?? ""}</td>
+                <td className="mono small">{it.detail ?? (it.check_status === "OK" ? "" : it.check_detail) ?? ""}
+                  {it.check_warning && <div className="text-warn">! {it.check_warning}</div>}</td>
                 <td className="mono">{it.exit_code ?? ""}</td>
                 <td className={`mono${it.error_count ? " text-fail" : ""}`} title={it.first_error ?? undefined}>{it.error_count ?? ""}</td>
                 <td className="mono">{it.started_at ? fmtDuration(secondsBetween(it.started_at, it.ended_at)) : ""}</td>
@@ -273,6 +277,28 @@ export default function RunDetail() {
             </tbody>
           </table>
           {run.summary.failed_more > 0 && <p className="muted small">… and {run.summary.failed_more} more (filter by “failed”).</p>}
+        </section>
+      )}
+
+      {warned.length > 0 && (
+        <section className="card" style={{ marginTop: "1rem" }}>
+          <h2>SOE data warnings ({warned.length} PDB(s))</h2>
+          <p className="muted small">
+            Swingbench's New Order picks a random customer ID between SOE_MIN_CUSTOMER_ID and SOE_MAX_CUSTOMER_ID
+            (ORDERENTRY_METADATA) and fails with ORA-01403 when that ID has no customer. Gaps come from customer_seq
+            (cache 100000) and are copied into the range by Increase SOE (sbutil -dup). Reloading the schema fixes it.
+          </p>
+          <table className="grid-table dense">
+            <tbody>
+              {warned.slice(0, 50).map((it) => (
+                <tr key={it.pdb}>
+                  <td><button className="linkbtn mono" onClick={() => setSelected(it.pdb)}>{it.pdb}</button></td>
+                  <td className="mono small">{it.check_warning}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {warned.length > 50 && <p className="muted small">… and {warned.length - 50} more (filter “sparse” in the table).</p>}
         </section>
       )}
 

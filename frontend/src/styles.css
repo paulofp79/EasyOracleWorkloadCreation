@@ -329,6 +329,8 @@ details summary:hover { color: var(--ink); }
 /* ---- M4 ---------------------------------------------------------------------------------------- */
 .tile-errors { box-shadow: inset 0 -3px 0 var(--fail); }
 .tile-err { color: var(--fail); font-weight: 800; margin-left: 1px; }
+.tile-warn { box-shadow: inset 0 -3px 0 var(--warn-ink); }
+.tile-warnmark { color: var(--warn-ink); font-weight: 800; margin-left: 1px; }
 .phase { font-size: .8rem; color: var(--st-running); font-weight: 600; }
 
 /* ---- remote CDB: SYS session ----------------------------------------------------------------- */

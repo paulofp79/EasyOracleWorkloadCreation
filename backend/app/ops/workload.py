@@ -22,7 +22,7 @@ from ..engine.runner import ToolNotFound
 from ..logscan import ERR_REGEX, FIRST_MAX, scan_file
 from ..redact import MASK
 from .base import Operation, PlanError, SysPasswordMissing
-from .check_conn import CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, run_checks
+from .check_conn import CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, log_warnings, run_checks
 from .inventory import InventoryError, query_preflight
 
 HEARTBEAT_LOG_S = 60
@@ -166,6 +166,7 @@ class Workload(Operation):
         good = [x for x in pdbs if x in results and results[x].status == "OK"]
         bad = [x for x in pdbs if x in results and results[x].status != "OK"]
         ctx.log(f"connection check finished in {fmt_time(time.monotonic() - t0)}: {len(good)} OK, {len(bad)} failed")
+        log_warnings(ctx, cs)
         if ctx.cancelled:
             return "cancelled", summary
         if bad and not p["skip_unreachable"]:

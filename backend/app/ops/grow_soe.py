@@ -12,6 +12,10 @@ then  sbutil -u <user> -p <pw> -cs //scan:port/service -soe -parallel <n> -dup <
   keep_going, running ones finish.
 * -dup is not idempotent: every successful run grows the schema again. Retry runs only the
   schemas that failed or did not start.
+* Sparse customer IDs: sbutil -dup copies CUSTOMERS with an offset of max(customer_id), gaps included,
+  and then sets ORDERENTRY_METADATA to the new min/max. Gaps (from customer_seq's cache of 100000
+  values) then end up inside the range New Order draws from, and every miss is an ORA-01403. A schema
+  whose ID range is already sparse is therefore not increased unless allow_sparse is set.
 """
 from __future__ import annotations
 
@@ -27,11 +31,11 @@ from ..cmdbuild import display, sbutil_dup_argv
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
 from ..naming import pdb_connect_string, pdb_range, schema_user
-from ..parsing import parse_check
+from ..parsing import SPARSE_IDS_WARN_PCT, parse_check
 from ..redact import MASK
 from ..sqlbuild import check_sql
 from .base import Operation, PlanError, SysPasswordMissing
-from .check_conn import NOLOG, TIMEOUT_GRACE
+from .check_conn import NOLOG, TIMEOUT_GRACE, soe_ids_check
 from .inventory import InventoryError, query_preflight
 from .load_soe import SHOW_FAILED, oewizard_reason, short_list
 
@@ -51,7 +55,7 @@ class IncreaseSoe(Operation):
               "dup": "positive_int", "sbutil_parallel": "positive_int", "parallel": "positive_int",
               "keep_going": "boolean", "sbutil_path": "abs_path", "log_dir": "abs_path",
               "cdb_connect": "cdb_connect", "cdb_service": "cdb_service"}
-    OPTIONAL = {"pdbs": "pdb_names", "targets": "schema_targets"}
+    OPTIONAL = {"pdbs": "pdb_names", "targets": "schema_targets", "allow_sparse": "boolean"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "load_first", "last": "load_last",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
                         "dup": "sbutil_dup", "sbutil_parallel": "sbutil_parallel", "parallel": "grow_parallel",
@@ -160,6 +164,17 @@ class IncreaseSoe(Operation):
         if unknown and not blocked:
             warnings.append(f"Not loaded by this tool ({len(unknown)}): {short_list(unknown)}. Each schema is "
                             "checked first; a schema that does not exist fails without running sbutil.")
+        # Schemas whose last connection check found sparse customer IDs (each schema is re-checked at run time).
+        checks = self.db.last_checks(self.params["prefix"])
+        sparse = [f"{pdb}:{s}" for pdb, s in self.pairs()
+                  if (lc := checks.get(pdb)) and lc.get("warning") and (lc.get("schema_user") or "SOE") == s
+                  and lc["warning"].startswith("SOE customer IDs sparse")]
+        if sparse:
+            what = ("will be increased anyway (allowed)" if self.params.get("allow_sparse")
+                    else "will not be increased unless you allow it")
+            warnings.append(f"Customer IDs already sparse at the last connection check ({len(sparse)}): "
+                            f"{short_list(sparse)}. sbutil -dup copies the gaps and New Order would keep failing "
+                            f"with ORA-01403; reloading these schemas fixes it. They {what}.")
         if blocked:
             warnings.append("Fix the PDBs above (or adjust the range) — nothing would be increased.")
         pairs = self.pairs()
@@ -168,6 +183,7 @@ class IncreaseSoe(Operation):
             "type": self.type, "pdbs": self.targets(), "count": len(pairs),
             "missing": missing, "not_open": not_open, "blocked": blocked,
             "schemas": self.schema_list(), "pdb_count": len(self.pdb_list()), "unknown": unknown,
+            "sparse": sparse,
             "warnings": warnings,
             "command_preview": display(self.argv(pdb, schema, MASK)),
             "equivalent_command": self.equivalent_command(),
@@ -225,6 +241,27 @@ class IncreaseSoe(Operation):
                                  detail=f"{schema} check failed: {chk.detail}")
                     ctx.log(f"{schema} check failed in {pdb}: {chk.detail}")
                     return
+                ctx.set_item(key, detail=f"step 1/2: check {schema} customer IDs")
+                ids = await soe_ids_check(ctx.runner, pw, self.connect(pdb), login_for(schema),
+                                          ctx.run_dir / f"{key.replace(':', '-')}-check.log", CHECK_TIMEOUT,
+                                          on_start=on_start)
+                if ids is None:
+                    ctx.set_item(key, state="cancelled", ended_at=utcnow(), detail="stopped during the check")
+                    return
+                ctx.set_item(key, check_warning=ids.warning)
+                pct = ids.missing_pct
+                if pct is not None and pct > SPARSE_IDS_WARN_PCT:
+                    if not p.get("allow_sparse"):
+                        failed.append(key)
+                        ctx.set_item(key, state="failed", ended_at=utcnow(),
+                                     detail=f"not increased: customer IDs already sparse ({pct}% of "
+                                            f"{ids.lo}..{ids.hi} missing); sbutil -dup would copy the gaps. "
+                                            "Reload the schema, or allow sparse IDs")
+                        ctx.log(f"{schema} in {pdb} not increased: {ids.warning}")
+                        return
+                    ctx.log(f"{schema} in {pdb}: {ids.warning} (allowed, increasing anyway)")
+                elif ids.warning:
+                    ctx.log(f"{schema} in {pdb}: {ids.warning}")
                 ctx.set_item(key, detail=f"step 2/2: sbutil -dup {p['dup']} -parallel {p['sbutil_parallel']}")
                 r = await ctx.runner.run(self.argv(pdb, schema, pw),
                                          log_path=ctx.run_dir / f"{key.replace(':', '-')}-sbutil.log",

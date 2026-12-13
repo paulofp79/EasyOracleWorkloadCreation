@@ -48,6 +48,7 @@ export default function IncreaseSoe() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [others, setOthers] = useState("");
   const [keepGoing, setKeepGoing] = useState(false);
+  const [allowSparse, setAllowSparse] = useState(false);
   const [pw, setPw] = useState("");
   const [sysPw, setSysPw] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -81,7 +82,7 @@ export default function IncreaseSoe() {
     .map(([f, , rule]) => [f, rule])), [pdbs]);
   const clientErrors: Record<string, string> = values ? validateParams({ ...values, schemas }, { ...spec, schemas: "schema_prefixes" }) : {};
   const errors = { ...serverErrors, ...clientErrors };
-  const params = () => ({ ...values!, schemas, keep_going: keepGoing, ...(pdbs ? { pdbs } : {}) });
+  const params = () => ({ ...values!, schemas, keep_going: keepGoing, allow_sparse: allowSparse, ...(pdbs ? { pdbs } : {}) });
   const reset = () => { setPlan(null); setFormError(""); };
   const onError = (e: unknown) => {
     if (e instanceof ApiError && Object.keys(e.errors).length) {
@@ -162,6 +163,11 @@ export default function IncreaseSoe() {
               <label><input type="checkbox" checked={keepGoing} onChange={(e) => { setKeepGoing(e.target.checked); reset(); }} /> Keep going after a failure</label>
               <InfoTip text={FIELD_INFO.keep_going} label="Keep going after a failure" />
               <small className="hint">Off: finish running increases, start no new ones</small>
+            </div>
+            <div className="field field-check">
+              <label><input type="checkbox" checked={allowSparse} onChange={(e) => { setAllowSparse(e.target.checked); reset(); }} /> Allow sparse customer IDs</label>
+              <InfoTip text={FIELD_INFO.allow_sparse} label="Allow sparse customer IDs" />
+              <small className="hint">Off: a schema with gaps in its customer IDs is not increased</small>
             </div>
           </div>
         </fieldset>

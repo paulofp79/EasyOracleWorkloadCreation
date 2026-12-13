@@ -89,6 +89,8 @@ export interface RunItem {
   detail: string | null;
   error_count: number | null;
   first_error: string | null;
+  /** Customer ID check: sparse IDs make New Order fail with ORA-01403. Does not fail the check. */
+  check_warning?: string | null;
 }
 
 export interface Run {
@@ -124,7 +126,7 @@ export interface InventoryPdb {
   soe_schemas: { schema_user: string; loaded_at: string; tablespace: string | null; run_id: string | null }[];
   soe_stale_schemas: string[];
   last_check: { status: string; detail: string; instance: string | null; checked_at: string; run_id: string;
-                schema_user?: string | null } | null;
+                schema_user?: string | null; warning?: string | null } | null;
 }
 
 export interface Inventory {

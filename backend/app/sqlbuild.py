@@ -7,7 +7,11 @@ from __future__ import annotations
 
 ENV_CHECK_TOKEN = "ENV_CHECK|"
 PDB_TOKEN = "PDB|"
+SEG_TOKEN = "SEG|"
+SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
+SOE_IDS_TOKEN = "SOE_IDS|"
+SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
 _HEADER = """WHENEVER OSERROR EXIT FAILURE
@@ -63,6 +67,31 @@ EXIT
 """
 
 
+def schema_sizes_sql(prefix: str) -> str:
+    """PDBs page: bytes per Swingbench schema (SOE or <PREFIX>_SOE) in every PDB of the prefix, one query from root.
+
+    CDB_SEGMENTS only sees PDBs open on this instance; SEGOPEN lines name them, so a PDB with no SOE schema
+    can be told apart from one that was not looked at.
+    """
+    return _HEADER + f"""
+SELECT 'SEGOPEN|' || name
+FROM   v$pdbs
+WHERE  name LIKE '{prefix}%'
+AND    open_mode LIKE 'READ%'
+ORDER  BY name;
+
+SELECT 'SEG|' || p.name || '|' || s.owner || '|' || SUM(s.bytes)
+FROM   cdb_segments s
+JOIN   v$pdbs p ON p.con_id = s.con_id
+WHERE  p.name LIKE '{prefix}%'
+AND    (s.owner = 'SOE' OR s.owner LIKE '%\\_SOE' ESCAPE '\\')
+GROUP  BY p.name, s.owner
+ORDER  BY p.name, s.owner;
+
+EXIT
+"""
+
+
 def check_sql(soe_password: str, connect: str, user: str = "soe") -> str:
     """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check."""
     tables = ",".join(f"'{t}'" for t in SOE_CORE_TABLES)
@@ -72,6 +101,45 @@ SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
 SET LINESIZE 300 TRIMSPOOL ON
 CONNECT {user}/"{soe_password}"@{connect}
 SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM user_tables WHERE table_name IN ({tables})) FROM dual;
+EXIT
+"""
+
+
+def soe_ids_sql(soe_password: str, connect: str, user: str = "soe") -> str:
+    """Customer ID range the SOE workload draws from, and how many customers really exist in it.
+
+    Swingbench's New Order transaction picks a random customer ID between SOE_MIN_CUSTOMER_ID and
+    SOE_MAX_CUSTOMER_ID of ORDERENTRY_METADATA (or min/max(customer_id) when that table does not
+    exist) and fails with ORA-01403 when that ID has no CUSTOMERS row. Never raises: any error is
+    reported on a SOE_IDS_ERR| line so the caller can treat it as a warning."""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+DECLARE
+  lo NUMBER;
+  hi NUMBER;
+  found NUMBER;
+  src VARCHAR2(5) := 'META';
+BEGIN
+  BEGIN
+    EXECUTE IMMEDIATE q'[SELECT MAX(CASE WHEN metadata_key = 'SOE_MIN_CUSTOMER_ID' THEN TO_NUMBER(metadata_value) END), MAX(CASE WHEN metadata_key = 'SOE_MAX_CUSTOMER_ID' THEN TO_NUMBER(metadata_value) END) FROM orderentry_metadata]' INTO lo, hi;
+  EXCEPTION WHEN OTHERS THEN
+    lo := NULL;
+    hi := NULL;
+  END;
+  IF lo IS NULL OR hi IS NULL THEN
+    src := 'TABLE';
+    SELECT MIN(customer_id), MAX(customer_id) INTO lo, hi FROM customers;
+  END IF;
+  SELECT COUNT(*) INTO found FROM customers WHERE customer_id BETWEEN lo AND hi;
+  DBMS_OUTPUT.PUT_LINE('{SOE_IDS_TOKEN}' || src || '|' || lo || '|' || hi || '|' || found);
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SOE_IDS_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
 EXIT
 """
 
@@ -111,8 +179,9 @@ EXIT
 """
 
 
-def drop_pdb_block(pdb: str, rac: bool) -> str:
-    """create_pdbs.sh drop block: close the PDB where it is open, then drop it including datafiles."""
+def drop_pdb_block(pdb: str, rac: bool, include_datafiles: bool = True) -> str:
+    """create_pdbs.sh drop block: close the PDB where it is open, then drop it including (or keeping) datafiles."""
+    files = "INCLUDING DATAFILES" if include_datafiles else "KEEP DATAFILES"
     close = f"ALTER PLUGGABLE DATABASE {pdb} CLOSE IMMEDIATE INSTANCES=ALL" if rac else \
         f"ALTER PLUGGABLE DATABASE {pdb} CLOSE IMMEDIATE"
     return f"""DECLARE
@@ -131,14 +200,14 @@ BEGIN
 END;
 /
 
-DROP PLUGGABLE DATABASE {pdb} INCLUDING DATAFILES;
+DROP PLUGGABLE DATABASE {pdb} {files};
 
 """
 
 
-def drop_pdb_sql(pdb: str, rac: bool) -> str:
+def drop_pdb_sql(pdb: str, rac: bool, include_datafiles: bool = True) -> str:
     """One PDB per sqlplus session (the script batches them in one file; same statements)."""
-    return "WHENEVER OSERROR EXIT FAILURE\nWHENEVER SQLERROR EXIT SQL.SQLCODE\n" + drop_pdb_block(pdb, rac) + "EXIT\n"
+    return "WHENEVER OSERROR EXIT FAILURE\nWHENEVER SQLERROR EXIT SQL.SQLCODE\n" + drop_pdb_block(pdb, rac, include_datafiles) + "EXIT\n"
 
 
 def soe_setup_sql(pdb: str, soe_password: str, user: str = "soe") -> str:

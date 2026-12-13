@@ -171,20 +171,41 @@ def test_drop_selected(client, sim_settings):
     uid = con_uids(client)["PDBPP_010"]
     db.conn.execute("INSERT INTO soe_markers(pdb, con_uid, loaded_at) VALUES ('PDBPP_010', ?, 'x')", (uid,))
     db.close()
-    params = {"pdbs": ["PDBPP_010", "PDBPP_011", "PDBPP_099"]}
+    params = {"pdbs": ["PDBPP_010", "PDBPP_011", "PDBPP_099"], "include_datafiles": True}
     p = plan(client, "drop", params)
     assert [e["name"] for e in p["existing"]] == ["PDBPP_010", "PDBPP_011"] and p["missing"] == ["PDBPP_099"]
     assert "CLOSE IMMEDIATE INSTANCES=ALL" in p["sql_preview"]
+    assert "INCLUDING DATAFILES" in p["sql_preview"] and p["include_datafiles"] is True
+    assert p["warnings"] == []
     r = run(client, "drop", {**params, "confirm_text": "DELETE"}, secrets={}, expect=422)
     assert "confirm_token" in r["errors"]
     r = run(client, "drop", {**params, "confirm_text": "DELETE", "confirm_token": p["drop_token"]}, secrets={})
     it = items(client, r["id"])
     assert r["status"] == "ok" and r["summary"]["dropped"] == 2
     assert it["PDBPP_099"]["state"] == "skipped" and it["PDBPP_099"]["detail"] == "does not exist"
+    assert it["PDBPP_010"]["detail"] == "dropped including datafiles"
     assert "PDBPP_010" not in con_uids(client)
     db = Database(sim_settings.db_path)
     assert db.soe_markers("PDBPP") == {}
     db.close()
+
+
+def test_drop_keeps_datafiles_by_default(client):
+    params = {"pdbs": ["PDBPP_012"]}
+    p = plan(client, "drop", params)
+    assert p["include_datafiles"] is False
+    assert "KEEP DATAFILES" in p["sql_preview"] and "INCLUDING DATAFILES" not in p["sql_preview"]
+    assert any("ORA-65179" in w for w in p["warnings"])
+    # a confirmation for "keep datafiles" cannot be replayed to delete them
+    r = run(client, "drop", {**params, "include_datafiles": True, "confirm_text": "DELETE",
+                             "confirm_token": p["drop_token"]}, secrets={})
+    assert r["status"] == "blocked" and "PDBPP_012" in con_uids(client)
+    r = run(client, "drop", {**params, "confirm_text": "DELETE", "confirm_token": p["drop_token"]}, secrets={})
+    assert r["status"] == "ok" and r["summary"]["dropped"] == 1
+    assert items(client, r["id"])["PDBPP_012"]["detail"] == "dropped, datafiles kept"
+    assert "PDBPP_012" not in con_uids(client)
+    log = (Path(r["run_dir"]) / "PDBPP_012-drop.log").read_text()
+    assert "Pluggable database dropped." in log
 
 
 def test_cancel_during_create(sim_settings):

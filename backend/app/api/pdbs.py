@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from .. import validators as v
 from ..ops.base import PlanError
-from ..ops.inventory import InventoryError, inventory, query_preflight
+from ..ops.inventory import InventoryError, inventory, query_preflight, query_schema_sizes
 from ..ops.load_soe import import_done_markers
 from ..sysdba import SysdbaConn, SysPasswordMissing
 from .session import session_secrets
@@ -34,6 +34,19 @@ async def list_pdbs(request: Request, prefix: str | None = None):
         return need_sys(exc)
     except InventoryError as exc:
         raise HTTPException(502, f"Could not read gv$pdbs: {exc}") from exc
+
+
+@router.get("/sizes")
+async def schema_sizes(request: Request, prefix: str | None = None):
+    """Live read of SOE / <PREFIX>_SOE schema sizes per PDB; kept apart from the inventory because it is slower."""
+    params, conn = _conn(request)
+    clean = v.validate({"prefix": prefix or params["prefix"]}, {"prefix": "prefix"})["prefix"]
+    try:
+        return await query_schema_sizes(settings(request), clean, conn.require())
+    except SysPasswordMissing as exc:
+        return need_sys(exc)
+    except InventoryError as exc:
+        raise HTTPException(502, f"Could not read schema sizes: {exc}") from exc
 
 
 class ImportIn(BaseModel):

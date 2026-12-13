@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type LogFile } from "../api/client";
+import { stripAnsi } from "../lib/ansi";
 
 const MAX_LINES = 3000;
 
@@ -55,7 +56,7 @@ export default function LogViewer({ runId, pdb, live }: { runId: string; pdb: st
       </div>
       {error && <div className="text-fail small">{error}</div>}
       <pre ref={boxRef} className="log" tabIndex={0} aria-label={`Log of ${pdb}`}>
-        {lines.length ? lines.join("\n") : <span className="muted">(empty)</span>}
+        {lines.length ? stripAnsi(lines.join("\n")) : <span className="muted">(empty)</span>}
       </pre>
     </div>
   );

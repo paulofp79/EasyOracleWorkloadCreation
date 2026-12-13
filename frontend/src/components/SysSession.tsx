@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
+import { FIELD_INFO } from "../fields";
+import { InfoTip, LabelInfo } from "./InfoTip";
 
 export function useSession() {
   return useQuery({ queryKey: ["session"], queryFn: api.session, refetchInterval: 60_000 });
@@ -36,15 +38,18 @@ export default function SysSession() {
       )}
       {open && !data.sys_password_set && (
         <form className="popover" onSubmit={(e) => { e.preventDefault(); set.mutate(); }}>
-          <label htmlFor="sys-pw" className="small">
+          <LabelInfo htmlFor="sys-pw" className="small" label="SYS password" info={FIELD_INFO.sys_session_password}>
             SYS password for <span className="mono">{data.connection}</span>
-          </label>
+          </LabelInfo>
           <input id="sys-pw" type="password" value={pw} autoFocus autoComplete="off" onChange={(e) => setPw(e.target.value)} />
-          <label className="small">Keep for{" "}
-            <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-              {[1, 4, 8, 12, 24].map((h) => <option key={h} value={h}>{h} h</option>)}
-            </select>
-          </label>
+          <span className="label-row small">
+            <label>Keep for{" "}
+              <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+                {[1, 4, 8, 12, 24].map((h) => <option key={h} value={h}>{h} h</option>)}
+              </select>
+            </label>
+            <InfoTip text={FIELD_INFO.sys_session_hours} label="Keep for" />
+          </span>
           <small className="hint">Checked with a SYSDBA logon, then kept in server memory only for this browser; never stored.</small>
           {error && <small className="field-error">{error}</small>}
           <div className="actions">

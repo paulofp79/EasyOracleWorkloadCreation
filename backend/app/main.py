@@ -42,6 +42,10 @@ def seed_profiles(db: Database, settings: Settings) -> None:
     db.create_profile(name, v.validate_profile_params(params), active=True)
 
 
+NO_CACHE = {"Cache-Control": "no-cache"}
+ASSET_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
 
@@ -121,10 +125,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dist = FRONTEND_DIST.resolve()
         target = (dist / path).resolve()
         if path and target.is_file() and dist in target.parents:
-            return FileResponse(target)
+            # Built assets have a content hash in their name: cache them for good. Anything else is revalidated.
+            hashed = target.parent == dist / "assets"
+            return FileResponse(target, headers=ASSET_CACHE if hashed else NO_CACHE)
         index = dist / "index.html"
         if index.is_file():
-            return FileResponse(index)
+            return FileResponse(index, headers=NO_CACHE)   # so an upgraded UI shows on the next page load
         return JSONResponse({"error": "frontend not built; run `make frontend`"}, status_code=404)
 
     return app

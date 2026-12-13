@@ -21,6 +21,26 @@ it was executing is marked *interrupted*; under systemd the remaining processes 
 are stopped with it. If the app was killed outside systemd, the run page lists processes that are still
 alive and offers **Kill leftovers**.
 
+### Start and stop script
+
+`scripts/appctl.sh` does the same with one command, with or without systemd:
+
+```bash
+scripts/appctl.sh status      # running?, URL, health, runs in progress (exit 3 = not running)
+scripts/appctl.sh start       # waits until /api/health answers; shows the log if it does not come up
+scripts/appctl.sh stop        # refused while a run is in progress (exit 3); --force stops it anyway
+scripts/appctl.sh restart     # same check as stop
+scripts/appctl.sh logs        # follow the log
+```
+
+* With the systemd unit installed it calls `systemctl` (through `sudo` when not root). Without it
+  (`--mode process`, or no unit), it starts `python -m app` in the background as the current user
+  (never as root), with `app.pid` and `app.log` next to the database (default `~/.pdb-orchestrator/`).
+  Settings are read from `/etc/pdb-orchestrator/orchestrator.env` when readable, or from
+  `--env-file FILE` (same `KEY=VALUE` format), on top of the current environment.
+* Stop sends TERM to the app, which stops a run's processes itself; after `--timeout` seconds
+  (default 30) the whole process group is killed, as systemd does.
+
 ## Settings (environment)
 
 | Variable | Default | Meaning |
@@ -109,6 +129,14 @@ Load SOE → **Schema prefix** `BATCH1` creates and loads user `BATCH1_SOE` next
 same prefix on Check connections and Run workload to drive that schema. The PDBs page lists the schemas
 loaded in each PDB.
 
+## Schema sizes on the PDBs page
+
+The **SOE size (GB)** column is the sum of `bytes` in `CDB_SEGMENTS` for every `SOE` and `<PREFIX>_SOE`
+schema in the PDB (also schemas this tool did not load); the tooltip shows each schema. It is one query from
+the root, run when the page opens and again on **Refresh** (not on auto-refresh). `CDB_SEGMENTS` only sees
+PDBs open on the instance the query runs on: a PDB that is mounted, or open only on another RAC instance,
+shows `n/a`. `—` means the PDB is open and has no SOE schema.
+
 ## Increasing existing SOE schemas
 
 **Increase SOE** runs, for every picked schema in every PDB of the range (or the PDBs selected on the
@@ -128,6 +156,10 @@ PDBs page):
   that failed or did not start. A failed sbutil may have duplicated part of the tables; look at its log
   before retrying.
 * The SYS password is only needed in remote mode (the pre-flight check that the PDBs are open).
+* Each schema's customer IDs are checked before sbutil runs. `sbutil -dup` copies CUSTOMERS with an offset of
+  `max(customer_id)`, gaps included, and then widens `ORDERENTRY_METADATA` to the new range. A schema where
+  more than 5% of that range has no customer is not increased unless "Allow sparse customer IDs" is ticked:
+  reload it instead (see Troubleshooting, ORA-01403).
 
 ## Troubleshooting
 
@@ -142,6 +174,7 @@ PDBs page):
 | *session is in X, expected CDB$ROOT* | The configured CDB service points at a PDB; use the CDB root service. |
 | Load blocked: *not open READ WRITE* | Open the listed PDBs (`ALTER PLUGGABLE DATABASE ... OPEN INSTANCES=ALL`) or adjust the range. |
 | Workload blocked by the connection check | Fix the listed PDBs or tick "Skip unreachable PDBs". |
+| Many failed transactions, charbench shows `ORA-01403: no data found` once | New Order picked customer IDs that have no row. The connection check warns "SOE customer IDs sparse: N% …" for these PDBs (PDBs page: filter "Last check warned"). Swingbench draws IDs uniformly from `SOE_MIN/MAX_CUSTOMER_ID` in `ORDERENTRY_METADATA`; gaps come from `customer_seq` (`cache 100000`, lost on instance restart, one block per RAC instance) and are copied into that range by Increase SOE. Fixing the metadata does not help when the gaps are inside the range: reload the schema, and run Increase SOE right after the load, before any workload. |
 | Words like `soe` appear as `********` in logs | The password equals that word; masking errs on the safe side. Use a stronger password. |
 | Run *interrupted* after a restart | The app stopped mid-run; logs are kept. Use **Kill leftovers** if processes are still listed. |
 

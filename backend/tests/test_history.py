@@ -15,6 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.charbench_stats import strip_ansi
 from app.config import REPO_ROOT
 from app.db import Database
 from app.main import create_app
@@ -159,7 +160,7 @@ def test_backend_kill9_mid_workload_then_kill_leftovers(sim_settings):
             assert [p["pdb"] for p in left] == ["PDBPP_014", "PDBPP_015", "PDBPP_017", "PDBPP_018"]
             # logs written before the crash are kept
             log = c.get(f"/api/runs/{rid}/items/PDBPP_014/log").json()["lines"]
-            assert any(ln.startswith("Swingbench") for ln in log)
+            assert any(strip_ansi(ln).startswith("Swingbench") for ln in log)
             # still alive although their stdout pipe broke with the backend
             assert all(not pid_gone(p["pid"]) for p in left)
             res = c.post(f"/api/runs/{rid}/kill-leftovers").json()

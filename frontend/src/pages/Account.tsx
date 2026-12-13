@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, ApiError, type AuthState } from "../api/client";
 import FormError from "../components/FormError";
 import { FormField } from "../components/FormField";
+import { FIELD_INFO } from "../fields";
 import { passwordProblems } from "../users";
 
 /** Change my own password. */
@@ -45,11 +46,11 @@ export default function Account({ auth }: { auth: AuthState | undefined }) {
         <input type="text" name="username" autoComplete="username" value={auth.user} readOnly hidden />
         <div className="fields" style={{ gridTemplateColumns: "1fr" }}>
           <FormField name="current-password" label="Current password" type="password" value={current}
-                     onChange={setCurrent} error={shown.current} autoComplete="current-password" />
+                     onChange={setCurrent} error={shown.current} autoComplete="current-password" info={FIELD_INFO.current_password} />
           <FormField name="account-new" label="New password" type="password" value={pw} onChange={setPw}
-                     error={shown.password} hint="At least 10 characters" autoComplete="new-password" />
+                     error={shown.password} hint="At least 10 characters" autoComplete="new-password" info={FIELD_INFO.new_password} />
           <FormField name="account-repeat" label="Repeat new password" type="password" value={repeat}
-                     onChange={setRepeat} error={shown.repeat} autoComplete="new-password" />
+                     onChange={setRepeat} error={shown.repeat} autoComplete="new-password" info={FIELD_INFO.repeat_password} />
         </div>
         {err && <FormError text={err} />}
         {done && <div className="ok-box" role="status">{done}</div>}

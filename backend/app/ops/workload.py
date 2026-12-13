@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..charbench_stats import RunStats, strip_ansi
 from ..cmdbuild import charbench_argv, display
 from ..naming import login_user, schema_user
 from ..db import utcnow
@@ -21,7 +22,7 @@ from ..engine.runner import ToolNotFound
 from ..logscan import ERR_REGEX, FIRST_MAX, scan_file
 from ..redact import MASK
 from .base import Operation, PlanError, SysPasswordMissing
-from .check_conn import CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, run_checks
+from .check_conn import CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, log_warnings, run_checks
 from .inventory import InventoryError, query_preflight
 
 HEARTBEAT_LOG_S = 60
@@ -165,6 +166,7 @@ class Workload(Operation):
         good = [x for x in pdbs if x in results and results[x].status == "OK"]
         bad = [x for x in pdbs if x in results and results[x].status != "OK"]
         ctx.log(f"connection check finished in {fmt_time(time.monotonic() - t0)}: {len(good)} OK, {len(bad)} failed")
+        log_warnings(ctx, cs)
         if ctx.cancelled:
             return "cancelled", summary
         if bad and not p["skip_unreachable"]:
@@ -188,6 +190,7 @@ class Workload(Operation):
         ctx.write_artifact("status.tsv", "pdb\texit_code\tseconds\n")
         status_rows: list[tuple[str, int | None, int]] = []
         ctx.log(f"starting {len(good)} workloads: {p['users']} users per PDB, runtime {p['runtime']}")
+        stats = ctx.stats = RunStats()              # live throughput charts (GET /api/runs/{id}/stats)
         launched = time.monotonic()
 
         async def run_one(pdb: str, started: asyncio.Event) -> None:
@@ -203,11 +206,12 @@ class Workload(Operation):
                     fh.write(f"{pdb}\t{res.pid}\t{connect_for(p, pdb)}\n")
                 started.set()
 
-            def on_line(line: str) -> None:            # live error flag while the workload runs
+            def on_line(line: str) -> None:            # live error flag and chart samples
+                stats.feed(pdb, line)
                 if ERR_REGEX.search(line):
                     errors["n"] += 1
                     if not errors["first"]:
-                        errors["first"] = line.replace("\t", " ")[:FIRST_MAX]
+                        errors["first"] = strip_ansi(line).replace("\t", " ")[:FIRST_MAX]
                     ctx.set_item(pdb, error_count=errors["n"], first_error=errors["first"])
 
             try:

@@ -9,8 +9,8 @@ from typing import Any
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
 from ..naming import login_user, pdb_connect_string, schema_user
-from ..parsing import parse_check
-from ..sqlbuild import check_sql
+from ..parsing import IdsResult, parse_check, parse_soe_ids
+from ..sqlbuild import check_sql, soe_ids_sql
 from .base import Operation, PlanError, SysPasswordMissing
 from .inventory import InventoryError, query_preflight
 
@@ -18,6 +18,7 @@ NOLOG = ["sqlplus", "-L", "-s", "/nolog"]
 TIMEOUT_GRACE = 5          # timeout -k 5
 CONN_DIR = "connection-check"
 SHOW_FAILED = 20
+IDS_MIN_TIMEOUT = 120      # the customer ID count reads the whole CUSTOMERS primary key
 
 CONNECTION_PARAMS = {"prefix": "prefix", "scan_host": "scan_host", "scan_port": "scan_port",
                      "service_suffix": "service_suffix", "log_dir": "abs_path",
@@ -27,6 +28,17 @@ CHECK_PARAMS = {"check_timeout": "positive_int", "check_parallel": "positive_int
 
 def connect_for(params: dict[str, Any], pdb: str) -> str:
     return pdb_connect_string(pdb, params["scan_host"], params["scan_port"], params["service_suffix"])
+
+
+async def soe_ids_check(runner, password: str, connect: str, user: str, log_path: Path, timeout: int,
+                        on_start=None) -> IdsResult | None:
+    """Customer ID range vs. real customers (see sqlbuild.soe_ids_sql). None when cancelled."""
+    timeout = max(timeout, IDS_MIN_TIMEOUT)
+    r = await runner.run(NOLOG, stdin_text=soe_ids_sql(password, connect, user), log_path=log_path,
+                         timeout=timeout, timeout_grace=TIMEOUT_GRACE, on_start=on_start)
+    if r.cancelled:
+        return None
+    return parse_soe_ids(r.output, r.exit_code, r.timed_out, timeout)
 
 
 async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: str = "failed") -> dict[str, Any]:
@@ -54,12 +66,26 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                              exit_code=r.exit_code)
                 return
             res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"])
+            warning = None
+            if res.status == "OK":
+                # Data check: random customer IDs that have no row make New Order fail with ORA-01403.
+                ids = await soe_ids_check(
+                    ctx.runner, password, connect_for(p, pdb), login_user(p.get("schema_prefix", "")),
+                    conn_dir / f"{pdb}.log", p["check_timeout"],
+                    on_start=lambda res_: ctx.set_item(pdb, pid=res_.pid, pgid=res_.pgid,
+                                                       proc_starttime=res_.starttime))
+                if ids is None:
+                    ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped by the user")
+                    return
+                res.ids = ids
+                warning = ids.warning
             results[pdb] = res
             ctx.set_item(pdb, state=ok_state if res.status == "OK" else fail_state, check_status=res.status,
                          check_detail=res.detail, instance=res.instance, exit_code=r.exit_code,
-                         ended_at=utcnow(), detail=None if res.status == "OK" else res.detail)
+                         ended_at=utcnow(), detail=None if res.status == "OK" else res.detail,
+                         check_warning=warning)
             ctx.db.upsert_last_check(pdb, res.status, res.detail, res.instance, ctx.run_id,
-                                     schema_user(p.get("schema_prefix", "")))
+                                     schema_user(p.get("schema_prefix", "")), warning=warning)
 
     await asyncio.gather(*(one(pdb) for pdb in pdbs))
 
@@ -76,9 +102,23 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
 
 def check_summary(pdbs: list[str], results: dict[str, Any]) -> dict[str, Any]:
     failed = [(p, results[p].detail) for p in pdbs if p in results and results[p].status != "OK"]
+    warned = [(p, results[p].ids.warning) for p in pdbs
+              if p in results and results[p].ids is not None and results[p].ids.warning]
     return {"checked": len(results), "ok": sum(1 for r in results.values() if r.status == "OK"),
             "failed": len(failed), "failed_pdbs": [{"pdb": p, "detail": d} for p, d in failed[:SHOW_FAILED]],
-            "failed_more": max(0, len(failed) - SHOW_FAILED)}
+            "failed_more": max(0, len(failed) - SHOW_FAILED),
+            "warned": len(warned), "warned_pdbs": [{"pdb": p, "detail": d} for p, d in warned[:SHOW_FAILED]],
+            "warned_more": max(0, len(warned) - SHOW_FAILED)}
+
+
+def log_warnings(ctx, summary: dict[str, Any]) -> None:
+    if not summary["warned"]:
+        return
+    ctx.log(f"SOE data warning for {summary['warned']} PDB(s) (the workload still runs):")
+    for w in summary["warned_pdbs"]:
+        ctx.log(f"  {w['pdb']}: {w['detail']}")
+    if summary["warned_more"]:
+        ctx.log(f"  ... and {summary['warned_more']} more")
 
 
 class CheckConnections(Operation):
@@ -147,6 +187,7 @@ class CheckConnections(Operation):
             return "failed", {"error": str(exc)}
         summary = check_summary(pdbs, results)
         ctx.log(f"connection check finished: {summary['ok']} OK, {summary['failed']} failed")
+        log_warnings(ctx, summary)
         status = "ok" if summary["failed"] == 0 and summary["checked"] == len(pdbs) else "failed"
         return status, summary
 

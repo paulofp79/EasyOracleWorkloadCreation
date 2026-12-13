@@ -89,6 +89,8 @@ export interface RunItem {
   detail: string | null;
   error_count: number | null;
   first_error: string | null;
+  /** Customer ID check: sparse IDs make New Order fail with ORA-01403. Does not fail the check. */
+  check_warning?: string | null;
 }
 
 export interface Run {
@@ -124,7 +126,7 @@ export interface InventoryPdb {
   soe_schemas: { schema_user: string; loaded_at: string; tablespace: string | null; run_id: string | null }[];
   soe_stale_schemas: string[];
   last_check: { status: string; detail: string; instance: string | null; checked_at: string; run_id: string;
-                schema_user?: string | null } | null;
+                schema_user?: string | null; warning?: string | null } | null;
 }
 
 export interface Inventory {
@@ -132,6 +134,13 @@ export interface Inventory {
   fetched_at: string;
   instances: { inst_id: number; instance: string }[];
   pdbs: InventoryPdb[];
+}
+
+/** SOE / <PREFIX>_SOE schema sizes per PDB. A PDB missing from `pdbs` was not open where the query ran. */
+export interface SchemaSizes {
+  prefix: string;
+  fetched_at: string;
+  pdbs: Record<string, { total_gb: number; schemas: { schema_user: string; gb: number }[] }>;
 }
 
 export interface Plan {
@@ -142,6 +151,7 @@ export interface Plan {
   not_open?: string[];
   existing?: { name: string; con_uid: string; rw_instances: number }[];
   drop_token?: string | null;
+  include_datafiles?: boolean;
   to_create?: number;
   sql_preview?: string;
   blocked?: boolean;
@@ -204,6 +214,18 @@ export interface AuthState { auth_enabled: boolean; user: string | null; tls: bo
 export interface AppUser { username: string; role: Role; created_at: string; updated_at: string; me: boolean }
 export interface UserList { users: AppUser[]; admins: number }
 
+/** Per-second charbench figures: `points` rows follow `columns` (t is epoch seconds). */
+export interface Stats {
+  available: boolean;
+  live: boolean;
+  names: string[];
+  labels: Record<string, string>;
+  columns: string[];
+  points: number[][];
+  pdbs?: number;
+  utc_offset_s: number;
+}
+
 export const api = {
   authState: () => request<AuthState>("GET", "/api/auth/state"),
   login: (username: string, password: string) => request<{ user: string; csrf: string }>("POST", "/api/auth/login", { username, password }),
@@ -230,6 +252,8 @@ export const api = {
   envCheck: (profileId?: number) =>
     request<EnvCheck>("GET", profileId ? `/api/env-check?profile_id=${profileId}` : "/api/env-check"),
   pdbs: (prefix?: string) => request<Inventory>("GET", prefix ? `/api/pdbs?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs"),
+  pdbSizes: (prefix?: string) =>
+    request<SchemaSizes>("GET", prefix ? `/api/pdbs/sizes?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs/sizes"),
   plan: (type: string, params: Record<string, unknown>) =>
     request<{ plan: Plan; params: Params }>("POST", "/api/runs", { type, params, dry_run: true }),
   startRun: (type: string, params: Record<string, unknown>, secrets: Record<string, string>) =>
@@ -266,4 +290,6 @@ export const api = {
     request<{ files: LogFile[]; file: number; lines: string[] }>(
       "GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/log?file=${file}&tail=${tail}`),
   runLog: (id: string) => request<{ lines: string[] }>("GET", `/api/runs/${id}/log?tail=1000`),
+  /** path: /api/runs/{id}/stats or /api/runs/{id}/items/{pdb}/stats */
+  stats: (path: string, after?: number) => request<Stats>("GET", after != null ? `${path}?after=${after}` : path),
 };

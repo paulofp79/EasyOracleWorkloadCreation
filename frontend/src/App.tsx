@@ -5,6 +5,8 @@ import { api, AUTH_REQUIRED, type AuthState } from "./api/client";
 import Login from "./pages/Login";
 import Logo from "./components/Logo";
 import SysSession from "./components/SysSession";
+import { InfoTip } from "./components/InfoTip";
+import { FIELD_INFO } from "./fields";
 import Account from "./pages/Account";
 import Audit from "./pages/Audit";
 import Check from "./pages/Check";
@@ -69,6 +71,7 @@ function ProfileSwitcher() {
   });
   const active = profiles?.find((p) => p.is_active);
   return (
+    <span className="label-row">
     <label className="profile-switch">
       <span>Profile</span>
       <select value={active?.id ?? ""} onChange={(e) => activate.mutate(Number(e.target.value))} disabled={!profiles}>
@@ -79,6 +82,8 @@ function ProfileSwitcher() {
         ))}
       </select>
     </label>
+    <InfoTip text={FIELD_INFO.active_profile} label="Profile" />
+    </span>
   );
 }
 

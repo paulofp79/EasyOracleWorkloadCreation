@@ -5,6 +5,8 @@ import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import DropConfirm from "../components/DropConfirm";
 import { FormField } from "../components/FormField";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
 
@@ -88,20 +90,21 @@ export default function CreatePdbs() {
         <fieldset>
           <legend>Range and CDB</legend>
           <div className="fields">
-            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={errors.prefix} onChange={(v) => set("prefix", v)} />
-            <FormField name="first" label="First" value={values.first} error={errors.first} onChange={(v) => set("first", v)} />
-            <FormField name="last" label="Last" value={values.last} error={errors.last} onChange={(v) => set("last", v)} />
+            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={errors.prefix} info={infoFor("create", "prefix")} onChange={(v) => set("prefix", v)} />
+            <FormField name="first" label="First" value={values.first} error={errors.first} info={infoFor("create", "first")} onChange={(v) => set("first", v)} />
+            <FormField name="last" label="Last" value={values.last} error={errors.last} info={infoFor("create", "last")} onChange={(v) => set("last", v)} />
             <div className="field field-check">
               <label><input type="checkbox" checked={rac} onChange={(e) => { setRac(e.target.checked); reset(); }} /> RAC CDB</label>
+              <InfoTip text={FIELD_INFO.rac_cdb} label="RAC CDB" />
               <small className="hint">{rac ? "OPEN INSTANCES=ALL" : "OPEN + SAVE STATE"}</small>
             </div>
-            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={errors.log_dir} wide
+            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={errors.log_dir} wide info={infoFor("create", "log_dir")}
                        onChange={(v) => set("log_dir", v)} />
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>TDE master key per PDB</legend>
+          <legend>TDE master key per PDB <InfoTip text={FIELD_INFO.use_wallet} label="TDE master key per PDB" /></legend>
           <div className="radio-row" role="radiogroup" aria-label="Use TDE wallet" aria-required="true">
             <label><input type="radio" name="wallet" checked={wallet === true} onChange={() => { setWallet(true); reset(); }} />
               Yes: a TDE wallet is configured; run ADMINISTER KEY MANAGEMENT SET KEY in each new PDB</label>
@@ -115,11 +118,11 @@ export default function CreatePdbs() {
           <legend>Credentials</legend>
           <div className="fields">
             <FormField name="pdb_admin_password" label="PDB admin password (pdbadmin)" type="password" value={adminPw}
-                       error={errors.pdb_admin_password} autoComplete="new-password"
+                       error={errors.pdb_admin_password} autoComplete="new-password" info={FIELD_INFO.pdb_admin_password}
                        onChange={(v) => { setAdminPw(v); setServerErrors(({ pdb_admin_password: _x, ...r }) => r); }} />
             {wallet && (
               <FormField name="wallet_password" label="TDE wallet password" type="password" value={walletPw}
-                         error={errors.wallet_password} autoComplete="new-password"
+                         error={errors.wallet_password} autoComplete="new-password" info={FIELD_INFO.wallet_password}
                          onChange={(v) => { setWalletPw(v); setServerErrors(({ wallet_password: _x, ...r }) => r); }} />
             )}
           </div>
@@ -135,7 +138,8 @@ export default function CreatePdbs() {
             </p>
             {existing.length > 0 && (
               <>
-                <p className="text-warn">! These PDBs of the range already exist:</p>
+                <p className="text-warn">! These PDBs of the range already exist:{" "}
+                  <InfoTip text={FIELD_INFO.existing_action} label="existing PDBs" /></p>
                 <div className="namelist mono small">{existing.map((e) => <span key={e.name}>{e.name}</span>)}</div>
                 <div className="radio-row" role="radiogroup" aria-label="Existing PDBs">
                   <label><input type="radio" name="action" checked={action === "drop"} onChange={() => setAction("drop")} />

@@ -16,16 +16,22 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
 
 ## What it does
 
-* **PDBs**: inventory from `gv$pdbs` (open mode per instance, last connection check, SOE loaded),
-  filters, range selection and bulk actions.
+* **PDBs**: inventory from `gv$pdbs` (open mode per instance, last connection check, SOE loaded,
+  size in GB of the `SOE` / `<PREFIX>_SOE` schemas from `CDB_SEGMENTS`), filters, range selection and bulk actions.
 * **Create / drop PDBs**: TDE wallet toggle, drop-recreate / skip / abort for existing PDBs, every drop
-  confirmed by typing `DELETE` against the exact list.
+  confirmed by typing `DELETE` against the exact list. Dropping selected PDBs from the PDBs page has an
+  "Include datafiles" checkbox (off by default: `KEEP DATAFILES`, which Oracle allows only for unplugged
+  PDBs, ORA-65179 otherwise; on: `INCLUDING DATAFILES`).
 * **Load SOE**: pre-flight, parallel loads with a limit, resume keyed by `con_uid`, keep-going, force,
   retry failed, import of `create_swingbench.sh` markers.
 * **Increase SOE**: grow existing schemas with `sbutil -soe -dup N -parallel P`, one schema or many
   (SOE, BATCH1_SOE, …) across a PDB range or selection, several sbutil processes at a time.
 * **Check connections** and **Run workload**: parallel SOE login check, then one charbench per PDB,
   live 250-tile grid with per-PDB logs, Stop all, log scan for ORA-/TNS-/exception text.
+* **Live throughput charts**: charbench's per-second table (TPS, TPM, users, errors, response time per
+  transaction) parsed as it is printed and charted every second, for all PDBs added up on the run page and
+  for one PDB in its drawer; rebuilt from the charbench logs for past runs (`GET /api/runs/{id}/stats`,
+  `GET /api/runs/{id}/items/{pdb}/stats`).
 * **Runs**: history with filters, downloads (files, zip, CSV), comparison of two workload runs (TPS and
   transaction counts from the Swingbench result files, plus per-PDB Swingbench reports made with
   `compareresults2pdf -f A.xml,B.xml` or `results2txt`), crash recovery with Kill leftovers, audit log.
@@ -85,3 +91,81 @@ Live-reload development: `make dev-backend` and `make dev-frontend`, then http:/
 | `ORCH_MODE` | `real` | `simulate` uses the stubs in `tools/stubs` |
 | `ORCH_HOME` | source checkout | directory holding `frontend/dist` and `tools/stubs` (installed-wheel layouts only) |
 | `ORCH_SIM_SCENARIO` | `tools/stubs/scenario.json` | simulation scenario |
+
+## Querying the database
+
+Everything the app keeps (profiles, logins, run history, SOE-loaded markers, last connection checks,
+audit log) is in one SQLite file, owned by the user the service runs as (normally `oracle`):
+
+```
+~/.pdb-orchestrator/orchestrator.db      # or the path in ORCH_DB (/etc/pdb-orchestrator/orchestrator.env)
+```
+
+`var/sim/orchestrator.db` in the checkout holds the data of simulation mode. Do not delete, move or copy
+the `orchestrator.db-wal` and `orchestrator.db-shm` files next to it on their own: SQLite uses them while
+the app runs.
+
+Install the `sqlite3` command once as root (the package is `sqlite`; add
+`--disablerepo=<repo>` if an unreachable repository makes yum fail):
+
+```bash
+dnf install -y sqlite
+```
+
+Then, as `oracle`:
+
+```bash
+sqlite3 -header -column ~/.pdb-orchestrator/orchestrator.db
+```
+
+```sql
+.tables                -- audit_log  last_checks  profiles  run_items  runs  soe_markers  users
+.schema soe_markers    -- columns of one table
+.quit
+```
+
+| Table | Contents |
+|---|---|
+| `profiles` | saved profiles (parameters only, never passwords) |
+| `runs` | one row per run: `type` (create, drop, load, increase, check, workload), `status`, times, summary |
+| `run_items` | one row per PDB in a run: state, instance, exit code, error count, first error |
+| `soe_markers` | SOE schemas known to be loaded: PDB, schema user, `con_uid`, time, run, scale, tablespace |
+| `last_checks` | last connection check per PDB |
+| `audit_log` | logins, starts, stops, drops, Kill leftovers, profile, password and user changes |
+| `users` | web logins with role; passwords only as scrypt hashes |
+
+Query examples (one-shot from the shell; drop the quotes to type them at the `sqlite>` prompt):
+
+```bash
+DB=~/.pdb-orchestrator/orchestrator.db
+
+# last 10 runs
+sqlite3 -header -column $DB "SELECT id, type, status, created_at, ended_at, message FROM runs ORDER BY created_at DESC LIMIT 10;"
+
+# SOE schemas loaded, and how many PDBs have each
+sqlite3 -header -column $DB "SELECT * FROM soe_markers ORDER BY pdb, schema_user;"
+sqlite3 -header -column $DB "SELECT schema_user, COUNT(*) AS pdbs FROM soe_markers GROUP BY schema_user;"
+
+# per-PDB result of one run (replace the id)
+sqlite3 -header -column $DB "SELECT pdb, state, instance, exit_code, error_count, first_error FROM run_items WHERE run_id = '<run id>' ORDER BY ord;"
+
+# PDBs whose last connection check did not succeed
+sqlite3 -header -column $DB "SELECT pdb, status, detail, checked_at FROM last_checks WHERE status <> 'OK' ORDER BY pdb;"
+
+# latest audit entries
+sqlite3 -header -column $DB "SELECT ts, actor, action, run_id FROM audit_log ORDER BY id DESC LIMIT 20;"
+
+# export a query to CSV
+sqlite3 -header -csv $DB "SELECT * FROM runs ORDER BY created_at;" > runs.csv
+```
+
+Without the `sqlite3` command, Python's built-in module does the same:
+
+```bash
+python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); [print(r) for r in c.execute(sys.argv[2])]" \
+  ~/.pdb-orchestrator/orchestrator.db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+```
+
+Only read (`SELECT`) while the app is running: reads are safe next to it (WAL mode), but hand-made
+changes can break run history or SOE markers. To experiment, query a copy made with the backup command
+in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#data-and-backups).

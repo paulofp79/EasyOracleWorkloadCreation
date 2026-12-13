@@ -37,7 +37,7 @@ cd backend && ../venv/bin/python -c "import app.main" && cd ..
 cat <<MSG
 
 Done. Next steps:
-  start by hand:      cd $APP_DIR/backend && ../venv/bin/python -m app
+  start by hand:      $APP_DIR/scripts/appctl.sh start     (stop, restart, status, logs)
   login for 0.0.0.0:  cd $APP_DIR/backend && ../venv/bin/python -m app set-password
   as a service:       sudo $APP_DIR/scripts/install-service.sh --user $(id -un)
 MSG

@@ -11,17 +11,18 @@ const Tile = memo(function Tile({ item, selected, onSelect }: {
   const [pdbPart, schemaPart] = item.pdb.split(":");
   const num = pdbPart.slice(-3);
   const errs = item.error_count ?? 0;
-  const errText = errs ? `, ${errs} error line(s) in the log: ${item.first_error ?? ""}` : "";
+  const errText = (errs ? `, ${errs} error line(s) in the log: ${item.first_error ?? ""}` : "")
+    + (item.check_warning ? `, warning: ${item.check_warning}` : "");
   return (
     <button
       type="button"
-      className={`tile st-${item.state}${selected ? " tile-selected" : ""}${errs ? " tile-errors" : ""}`}
+      className={`tile st-${item.state}${selected ? " tile-selected" : ""}${errs ? " tile-errors" : ""}${item.check_warning && !errs ? " tile-warn" : ""}`}
       title={`${item.pdb}: ${s.label}${detail ? ` — ${detail}` : ""}${errText}`}
       aria-label={`${item.pdb}, ${s.label}${detail ? `, ${detail}` : ""}${errText}`}
       aria-pressed={selected}
       onClick={() => onSelect(item.pdb)}
     >
-      <span className="tile-num">{num}{schemaPart ? <span className="tile-schema">{schemaPart === "SOE" ? "SOE" : schemaPart.replace(/_SOE$/, "")}</span> : null}{errs ? <span className="tile-err" aria-hidden="true">!</span> : null}</span>
+      <span className="tile-num">{num}{schemaPart ? <span className="tile-schema">{schemaPart === "SOE" ? "SOE" : schemaPart.replace(/_SOE$/, "")}</span> : null}{errs ? <span className="tile-err" aria-hidden="true">!</span> : item.check_warning ? <span className="tile-warnmark" aria-hidden="true">!</span> : null}</span>
       <span className="tile-state">
         <span aria-hidden="true">{s.icon}</span>
         {s.short}

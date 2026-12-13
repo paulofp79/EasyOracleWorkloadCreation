@@ -6,6 +6,8 @@ import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
 import { fmtDuration } from "../components/states";
 import { validateParams } from "../validators";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 
 // field, label, rule, profile field, unit, hint
 const FIELDS: [string, string, string, string, string?, string?][] = [
@@ -94,11 +96,12 @@ export default function Workload() {
           <legend>Workload</legend>
           <div className="fields">
             {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
-              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
+              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("workload", f)}
                          wide={WIDE.has(f)} onChange={(v) => set(f, v)} />
             ))}
             <div className="field field-check">
               <label><input type="checkbox" checked={skip} onChange={(e) => { setSkip(e.target.checked); reset(); }} /> Skip unreachable PDBs</label>
+              <InfoTip text={FIELD_INFO.skip_unreachable} label="Skip unreachable PDBs" />
               <small className="hint">Off: any failed connection check stops the whole run</small>
             </div>
           </div>
@@ -107,7 +110,8 @@ export default function Workload() {
           <legend>Credentials</legend>
           <div className="fields">
             <FormField name="soe_password" label="SOE password" type="password" value={password} error={errors.soe_password}
-                       autoComplete="new-password" onChange={(v) => { setPassword(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
+                       autoComplete="new-password" info={FIELD_INFO.soe_password_workload}
+                       onChange={(v) => { setPassword(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
           </div>
           <small className="hint text-warn">
             charbench only accepts the password as a command-line argument: it is visible in <span className="mono">ps</span> on
@@ -130,8 +134,11 @@ export default function Workload() {
               <div className={load.heavy ? "danger-box" : "muted"}>
                 <p>{load.heavy ? <strong>Heavy load: </strong> : null}{load.message}.</p>
                 {load.heavy && (
+                  <span className="label-row">
                   <label><input type="checkbox" checked={heavyOk} onChange={(e) => setHeavyOk(e.target.checked)} />{" "}
                     The client host and the CDB can take this (consider a start delay)</label>
+                  <InfoTip text={FIELD_INFO.heavy_ok} label="load confirmation" />
+                  </span>
                 )}
               </div>
             )}

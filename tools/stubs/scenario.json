@@ -64,6 +64,9 @@
     },
     "PDBPP_037": {
       "grow": "fail"
+    },
+    "PDBPP_041": {
+      "ids": "sparse"
     }
   }
 }

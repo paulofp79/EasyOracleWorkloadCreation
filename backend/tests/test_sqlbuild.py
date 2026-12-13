@@ -150,6 +150,13 @@ def test_drop_sql_has_script_header_and_exit():
     assert sql.endswith("INCLUDING DATAFILES;\n\nEXIT\n")
 
 
+def test_drop_keep_datafiles():
+    block = drop_pdb_block("PDBPP_042", True, include_datafiles=False)
+    assert block.endswith("DROP PLUGGABLE DATABASE PDBPP_042 KEEP DATAFILES;\n\n")
+    assert "INCLUDING" not in block
+    assert drop_pdb_sql("PDBPP_042", False, include_datafiles=False).endswith("KEEP DATAFILES;\n\nEXIT\n")
+
+
 # ---- load SOE (create_swingbench.sh) -------------------------------------------------------------
 import shlex  # noqa: E402
 

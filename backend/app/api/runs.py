@@ -8,7 +8,9 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
+from .. import charbench_stats as cbs
 from .. import validators as v
 from ..engine.events import sse
 from ..db import utcnow
@@ -331,6 +333,76 @@ async def item_log_stream(run_id: str, pdb: str, request: Request, file: int = 0
             await asyncio.sleep(LOG_POLL_S)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+# ---- throughput charts (charbench's per-second table) ------------------------------------------
+
+STATS_CACHE: collections.OrderedDict[str, tuple[tuple, cbs.RunStats]] = collections.OrderedDict()
+STATS_CACHE_SIZE = 8
+
+
+def _logs_signature(run_dir: Path) -> tuple:
+    files = [p.stat() for p in run_dir.glob("*-charbench.log")]
+    return len(files), sum(f.st_size for f in files), max((f.st_mtime_ns for f in files), default=0)
+
+
+def _stats_from_disk(run_id: str, run_dir: Path, items: list[dict[str, Any]]) -> cbs.RunStats:
+    sig = _logs_signature(run_dir)
+    hit = STATS_CACHE.get(run_id)
+    if hit and hit[0] == sig:
+        STATS_CACHE.move_to_end(run_id)
+        return hit[1]
+    rs = cbs.from_run_dir(run_dir, items)
+    rs.view()                                   # total every second once, outside the event loop
+    STATS_CACHE[run_id] = (sig, rs)
+    while len(STATS_CACHE) > STATS_CACHE_SIZE:
+        STATS_CACHE.popitem(last=False)
+    return rs
+
+
+async def _run_stats(request: Request, run_id: str) -> tuple[dict, cbs.RunStats | None, bool]:
+    run = _run_or_404(request, run_id)
+    if run["type"] != "workload":
+        return run, None, False
+    m = manager(request)
+    ctx = m.contexts.get(run_id)
+    if ctx is not None and ctx.stats is not None:
+        return run, ctx.stats, run_id in m.active
+    run_dir = Path(run["run_dir"] or "")
+    if run_id in m.active or not run["run_dir"] or not run_dir.is_dir():   # still checking connections
+        return run, None, run_id in m.active
+    items = db(request).get_items(run_id)
+    return run, await run_in_threadpool(_stats_from_disk, run_id, run_dir, items), False
+
+
+@router.get("/{run_id}/stats")
+async def run_stats(run_id: str, request: Request, after: int | None = None):
+    """Per-second totals over every PDB: TPS, TPM, errors, users, PDBs reporting, response times (ms).
+    `after` (epoch seconds) returns only newer points, for polling while the run is live."""
+    run, rs, live = await _run_stats(request, run_id)
+    view = rs.view(after, live) if rs else {"names": [], "labels": {}, "columns": [], "points": [], "pdbs": 0}
+    return {**view, "available": run["type"] == "workload", "live": live, "utc_offset_s": cbs.utc_offset_s()}
+
+
+@router.get("/{run_id}/items/{pdb}/stats")
+async def item_stats(run_id: str, pdb: str, request: Request, after: int | None = None):
+    """The per-second samples of one PDB's charbench."""
+    run, files = _log_files(request, run_id, pdb)
+    m = manager(request)
+    ctx = m.contexts.get(run_id)
+    live = run_id in m.active
+    if run["type"] != "workload":
+        view = {"names": [], "columns": [], "points": []}
+    elif ctx is not None and ctx.stats is not None:
+        view = ctx.stats.series(pdb).view(after) if pdb in ctx.stats.pdbs else cbs.PdbSeries().view()
+    else:
+        item = db(request).get_item(run_id, pdb) or {}
+        start = item.get("started_at")
+        ref = cbs.datetime.fromisoformat(start).timestamp() if start else 0.0
+        ps = await run_in_threadpool(cbs.PdbSeries.from_file, files[0][1], ref) if start else cbs.PdbSeries()
+        view = ps.view(after)
+    return {**view, "labels": {k: cbs.TXN_LABELS.get(k, k) for k in view["names"]},
+            "available": run["type"] == "workload", "live": live, "utc_offset_s": cbs.utc_offset_s()}
 
 
 @router.get("/{run_id}/log")

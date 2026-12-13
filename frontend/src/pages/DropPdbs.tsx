@@ -5,6 +5,8 @@ import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import DropConfirm from "../components/DropConfirm";
 import { FormField } from "../components/FormField";
+import { InfoTip } from "../components/InfoTip";
+import { FIELD_INFO, infoFor } from "../fields";
 import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
 
@@ -18,6 +20,7 @@ export default function DropPdbs() {
   const needSys = session?.cdb_connect === "remote" && !session.sys_password_set;
   const [values, setValues] = useState<Record<string, string> | null>(null);
   const [rac, setRac] = useState(true);
+  const [includeDatafiles, setIncludeDatafiles] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [confirmText, setConfirmText] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -34,14 +37,14 @@ export default function DropPdbs() {
   const spec: Record<string, string> = pdbs ? { prefix: "prefix", log_dir: "abs_path" }
     : { prefix: "prefix", first: "pdb_number", last: "pdb_number", log_dir: "abs_path" };
   const clientErrors = values ? validateParams(values, spec) : {};
-  const params = () => ({ ...values!, rac_cdb: rac, ...(pdbs ? { pdbs } : {}),
-    confirm_text: confirmText, confirm_token: plan?.drop_token });
+  const base = () => ({ ...values!, rac_cdb: rac, include_datafiles: includeDatafiles, ...(pdbs ? { pdbs } : {}) });
+  const params = () => ({ ...base(), confirm_text: confirmText, confirm_token: plan?.drop_token });
   const onError = (e: unknown) => {
     if (e instanceof ApiError && Object.keys(e.errors).length) { setErrors(e.errors); setFormError(""); }
     else setFormError((e as Error).message);
   };
   const planM = useMutation({
-    mutationFn: () => api.plan("drop", { ...values!, rac_cdb: rac, ...(pdbs ? { pdbs } : {}) }),
+    mutationFn: () => api.plan("drop", base()),
     onSuccess: (r) => { setPlan(r.plan); setErrors({}); setFormError(""); setConfirmText(""); },
     onError,
   });
@@ -59,7 +62,10 @@ export default function DropPdbs() {
   return (
     <>
       <h1>Drop PDBs</h1>
-      <p className="muted">Closes each PDB where it is open and drops it including datafiles, one at a time. Stops at the first failure.</p>
+      <p className="muted">
+        Closes each PDB where it is open and drops it {includeDatafiles ? <strong>including datafiles</strong> : "keeping its datafiles"},
+        one at a time. Stops at the first failure.
+      </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         {pdbs ? (
           <div className="selection-note">
@@ -70,14 +76,26 @@ export default function DropPdbs() {
         <fieldset>
           <legend>PDBs</legend>
           <div className="fields">
-            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={allErrors.prefix} onChange={(v) => set("prefix", v)} />
-            {!pdbs && <FormField name="first" label="First" value={values.first} error={allErrors.first} onChange={(v) => set("first", v)} />}
-            {!pdbs && <FormField name="last" label="Last" value={values.last} error={allErrors.last} onChange={(v) => set("last", v)} />}
+            <FormField name="prefix" label="PDB prefix" value={values.prefix} error={allErrors.prefix} info={infoFor("drop", "prefix")} onChange={(v) => set("prefix", v)} />
+            {!pdbs && <FormField name="first" label="First" value={values.first} error={allErrors.first} info={infoFor("drop", "first")} onChange={(v) => set("first", v)} />}
+            {!pdbs && <FormField name="last" label="Last" value={values.last} error={allErrors.last} info={infoFor("drop", "last")} onChange={(v) => set("last", v)} />}
             <div className="field field-check">
               <label><input type="checkbox" checked={rac} onChange={(e) => { setRac(e.target.checked); setPlan(null); }} /> RAC CDB</label>
+              <InfoTip text={FIELD_INFO.rac_cdb} label="RAC CDB" />
               <small className="hint">{rac ? "CLOSE IMMEDIATE INSTANCES=ALL" : "CLOSE IMMEDIATE"}</small>
             </div>
-            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={allErrors.log_dir} wide onChange={(v) => set("log_dir", v)} />
+            <div className="field field-check">
+              <label>
+                <input type="checkbox" checked={includeDatafiles}
+                       onChange={(e) => { setIncludeDatafiles(e.target.checked); setPlan(null); }} /> Include datafiles
+              </label>
+              <InfoTip text={FIELD_INFO.include_datafiles} label="Include datafiles" />
+              <small className="hint">
+                {includeDatafiles ? <span className="text-fail">INCLUDING DATAFILES: files are deleted</span>
+                  : "KEEP DATAFILES: PDB must be unplugged first, else ORA-65179"}
+              </small>
+            </div>
+            <FormField name="log_dir" label="Log / run directory" value={values.log_dir} error={allErrors.log_dir} wide info={infoFor("drop", "log_dir")} onChange={(v) => set("log_dir", v)} />
           </div>
         </fieldset>
         {plan && (
@@ -87,7 +105,7 @@ export default function DropPdbs() {
             {(plan.missing?.length ?? 0) > 0 && (
               <p className="muted small">Not present, will be skipped: <span className="mono">{plan.missing!.join(" ")}</span></p>
             )}
-            {existing.length > 0 && <DropConfirm pdbs={existing} value={confirmText} onChange={setConfirmText} error={allErrors.confirm_text} />}
+            {existing.length > 0 && <DropConfirm pdbs={existing} includeDatafiles={includeDatafiles} value={confirmText} onChange={setConfirmText} error={allErrors.confirm_text} />}
             {plan.sql_preview && (
               <details>
                 <summary>SQL for the first PDB</summary>

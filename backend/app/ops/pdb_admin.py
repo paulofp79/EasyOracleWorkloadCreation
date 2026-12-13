@@ -1,7 +1,8 @@
 """Create and drop PDBs (create_pdbs.sh). Both run strictly one PDB at a time and stop at the first failure.
 
 Dropping is guarded twice: the request must carry confirm_text == "DELETE" and a confirm_token that
-the plan computed from the exact (name, con_uid) list of PDBs to drop. The token is re-computed from
+the plan computed from the exact (name, con_uid) list of PDBs to drop (and, for a standalone drop, whether
+datafiles are included). The token is re-computed from
 the live database when the run starts; if any PDB appeared, disappeared or was recreated in between,
 the run is blocked and nothing is dropped.
 """
@@ -28,9 +29,11 @@ REMOTE_CONN = {"scan_host": "scan_host", "scan_port": "scan_port", "cdb_connect"
 REMOTE_CONN_DEFAULTS = {k: k for k in REMOTE_CONN}
 
 
-def drop_token(pdbs: list[str], live: dict[str, tuple[str, int]]) -> str:
-    """Fingerprint of exactly which PDB incarnations would be dropped."""
+def drop_token(pdbs: list[str], live: dict[str, tuple[str, int]], mode: str = "") -> str:
+    """Fingerprint of exactly which PDB incarnations would be dropped (and how, when mode is given)."""
     text = "\n".join(f"{p}:{live[p][0]}" for p in sorted(pdbs))
+    if mode:
+        text += f"\nmode:{mode}"
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -45,12 +48,13 @@ async def live_state(op: Operation, runner=None) -> dict[str, tuple[str, int]]:
         raise PlanError(f"Could not read gv$pdbs: {exc}") from exc
 
 
-async def drop_one(ctx, pdb: str, rac: bool) -> bool:
-    """Close (where open) and drop one PDB including datafiles. Returns True on success."""
+async def drop_one(ctx, pdb: str, rac: bool, include_datafiles: bool = True) -> bool:
+    """Close (where open) and drop one PDB including (or keeping) datafiles. Returns True on success."""
+    files = "including datafiles" if include_datafiles else "keep datafiles"
     ctx.set_item(pdb, state="running", started_at=utcnow(), ended_at=None,
-                 detail="dropping: close immediate, drop including datafiles")
+                 detail=f"dropping: close immediate, drop {files}")
     conn = ctx.op.sysdba()
-    r = await ctx.runner.run(conn.argv(), stdin_text=conn.stdin(drop_pdb_sql(pdb, rac)),
+    r = await ctx.runner.run(conn.argv(), stdin_text=conn.stdin(drop_pdb_sql(pdb, rac, include_datafiles)),
                              log_path=ctx.run_dir / f"{pdb}-drop.log",
                              on_start=lambda res: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid,
                                                                proc_starttime=res.starttime))
@@ -229,10 +233,18 @@ class DropPdbs(Operation):
     type = "drop"
     PARAMS = {"prefix": "prefix", "first": "pdb_number", "last": "pdb_number", "rac_cdb": "boolean",
               "log_dir": "abs_path", **REMOTE_CONN}
-    OPTIONAL = {"pdbs": "pdb_names", "confirm_text": "confirm_delete", "confirm_token": "confirm_token"}
+    OPTIONAL = {"pdbs": "pdb_names", "include_datafiles": "boolean", "confirm_text": "confirm_delete",
+                "confirm_token": "confirm_token"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "create_first", "last": "create_last", "rac_cdb": "rac_cdb",
                         "log_dir": "log_dir", **REMOTE_CONN_DEFAULTS}
     SECRETS = {"sys_password": "password"}
+
+    def include_datafiles(self) -> bool:
+        """Datafiles are kept unless the request asks for them to be deleted."""
+        return bool(self.params.get("include_datafiles", False))
+
+    def mode(self) -> str:
+        return "including" if self.include_datafiles() else "keep"
 
     @classmethod
     def secret_spec(cls, params):
@@ -254,13 +266,19 @@ class DropPdbs(Operation):
         pdbs = self.targets()
         live = await live_state(self)
         existing = [p for p in pdbs if p in live]
+        inc = self.include_datafiles()
+        warnings = [] if existing else ["None of these PDBs exist; nothing to drop."]
+        if existing and not inc:
+            warnings.append("KEEP DATAFILES only works for PDBs that were unplugged first; otherwise Oracle "
+                            "raises ORA-65179 and the drop stops at that PDB.")
         return {
             "type": self.type, "pdbs": pdbs, "count": len(pdbs),
             "existing": [{"name": e, "con_uid": live[e][0], "rw_instances": live[e][1]} for e in existing],
             "missing": [p for p in pdbs if p not in live],
-            "drop_token": drop_token(existing, live) if existing else None,
-            "warnings": ([] if existing else ["None of these PDBs exist; nothing to drop."]),
-            "sql_preview": drop_pdb_sql(existing[0], self.params["rac_cdb"]) if existing else "",
+            "include_datafiles": inc,
+            "drop_token": drop_token(existing, live, self.mode()) if existing else None,
+            "warnings": warnings,
+            "sql_preview": drop_pdb_sql(existing[0], self.params["rac_cdb"], inc) if existing else "",
             "equivalent_command": "(no script equivalent: create_pdbs.sh drops existing PDBs only before recreating "
                                   "them, answer D)",
         }
@@ -271,27 +289,29 @@ class DropPdbs(Operation):
         ctx.update_run(phase="preflight")
         live = await live_state(self, ctx.runner)
         existing = [x for x in pdbs if x in live]
-        summary: dict[str, Any] = {"existing": len(existing), "dropped": 0}
-        if drop_token(existing, live) != p.get("confirm_token"):
-            ctx.update_run(message="The PDBs to drop changed since the plan you confirmed. Nothing was dropped; "
-                                   "run the plan again.")
+        inc = self.include_datafiles()
+        files = "including datafiles" if inc else "keeping datafiles"
+        summary: dict[str, Any] = {"existing": len(existing), "dropped": 0, "include_datafiles": inc}
+        if drop_token(existing, live, self.mode()) != p.get("confirm_token"):
+            ctx.update_run(message="The PDBs to drop, or the datafiles choice, changed since the plan you confirmed. "
+                                   "Nothing was dropped; run the plan again.")
             return "blocked", summary
         for pdb in pdbs:
             if pdb not in live:
                 ctx.set_item(pdb, state="skipped", detail="does not exist")
         ctx.update_run(phase="drop")
         ctx.db.audit(ctx.manager_actor, "drop_confirmed", ctx.run_id,
-                     {"pdbs": [f"{e}:{live[e][0]}" for e in existing]})
-        ctx.log(f"dropping {len(existing)} PDB(s) including datafiles, one at a time: {names(existing)}")
+                     {"pdbs": [f"{e}:{live[e][0]}" for e in existing], "include_datafiles": inc})
+        ctx.log(f"dropping {len(existing)} PDB(s) {files}, one at a time: {names(existing)}")
         for pdb in existing:
             if ctx.cancelled:
                 break
-            if not await drop_one(ctx, pdb, p["rac_cdb"]):
+            if not await drop_one(ctx, pdb, p["rac_cdb"], inc):
                 if not ctx.cancelled:
                     ctx.update_run(message=f"Drop failed for {pdb}; stopped. See {pdb}-drop.log.")
                 return "failed", summary
             ctx.set_item(pdb, state="ok", ended_at=utcnow(), exit_code=0, con_uid=live[pdb][0],
-                         detail="dropped including datafiles")
+                         detail="dropped including datafiles" if inc else "dropped, datafiles kept")
             summary["dropped"] += 1
         return ("ok" if summary["dropped"] == len(existing) and not ctx.cancelled else "failed"), summary
 

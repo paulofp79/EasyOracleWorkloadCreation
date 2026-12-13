@@ -11,7 +11,7 @@ import { useSession } from "../components/SysSession";
 import { validateParams } from "../validators";
 
 type Action = "drop" | "skip" | "abort";
-const SPEC = { prefix: "prefix", first: "pdb_number", last: "pdb_number", log_dir: "abs_path" };
+const SPEC = { prefix: "prefix", first: "pdb_number", last: "pdb_number", parallel: "positive_int", log_dir: "abs_path" };
 
 export default function CreatePdbs() {
   const navigate = useNavigate();
@@ -33,7 +33,8 @@ export default function CreatePdbs() {
   useEffect(() => {
     if (profile && !values) {
       const p = profile.params;
-      setValues({ prefix: String(p.prefix), first: String(p.create_first), last: String(p.create_last), log_dir: String(p.log_dir) });
+      setValues({ prefix: String(p.prefix), first: String(p.create_first), last: String(p.create_last),
+                 parallel: String(p.create_parallel ?? 1), log_dir: String(p.log_dir) });
       setRac(Boolean(p.rac_cdb));
     }
   }, [profile, values]);
@@ -83,8 +84,9 @@ export default function CreatePdbs() {
     <>
       <h1>Create PDBs</h1>
       <p className="muted">
-        Creates <span className="mono">{values.prefix.toUpperCase()}_NNN</span> one at a time with
-        <span className="mono"> sqlplus / as sysdba</span>, opens each PDB and registers it with the listener. Stops at the first failure.
+        Creates <span className="mono">{values.prefix.toUpperCase()}_NNN</span> with
+        <span className="mono"> sqlplus / as sysdba</span>, one at a time or several in parallel, opens each PDB and registers
+        it with the listener. Stops at the first failure: no new PDB starts, the ones already running finish.
       </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         <fieldset>
@@ -93,6 +95,9 @@ export default function CreatePdbs() {
             <FormField name="prefix" label="PDB prefix" value={values.prefix} error={errors.prefix} info={infoFor("create", "prefix")} onChange={(v) => set("prefix", v)} />
             <FormField name="first" label="First" value={values.first} error={errors.first} info={infoFor("create", "first")} onChange={(v) => set("first", v)} />
             <FormField name="last" label="Last" value={values.last} error={errors.last} info={infoFor("create", "last")} onChange={(v) => set("last", v)} />
+            <FormField name="parallel" label="PDBs at the same time" value={values.parallel} error={errors.parallel}
+                       info={infoFor("create", "parallel")} hint="1 = one after another"
+                       onChange={(v) => set("parallel", v)} />
             <div className="field field-check">
               <label><input type="checkbox" checked={rac} onChange={(e) => { setRac(e.target.checked); reset(); }} /> RAC CDB</label>
               <InfoTip text={FIELD_INFO.rac_cdb} label="RAC CDB" />
@@ -155,7 +160,7 @@ export default function CreatePdbs() {
                 {action === "abort" && <p className="muted">Nothing will be changed. Adjust the range or choose another option.</p>}
               </>
             )}
-            {action !== "abort" && <p><strong>{toCreate}</strong> PDB(s) will be created, one at a time.</p>}
+            {action !== "abort" && <p><strong>{toCreate}</strong> PDB(s) will be created, {(plan.parallel ?? 1) > 1 ? `up to ${plan.parallel} at a time` : "one at a time"}.</p>}
             <details>
               <summary>SQL for the first PDB (passwords masked)</summary>
               <pre className="cmd">{plan.sql_preview}</pre>

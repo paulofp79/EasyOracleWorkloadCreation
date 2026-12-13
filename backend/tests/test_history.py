@@ -183,3 +183,22 @@ def test_kill_leftovers_only_for_interrupted_runs(client):
     r = check(client, {"first": 14, "last": 14})
     assert client.post(f"/api/runs/{r['id']}/kill-leftovers").status_code == 409
     assert client.get(f"/api/runs/{r['id']}/leftovers").json() == {"processes": []}
+
+
+def test_compare_flags_different_benchmarks(sim_settings):
+    fast(sim_settings)
+    with TestClient(create_app(sim_settings)) as c:
+        prof = c.get("/api/profiles/active").json()["params"]
+        ids = []
+        for extra in ({}, {"benchmark": "stresstest", "config_xml": prof["stress_config_xml"], "disable_txns": ""}):
+            r = c.post("/api/runs", json={"type": "workload", "params": {"first": 18, "last": 18,
+                                                                           "runtime": "00:00:01", **extra},
+                                          "secrets": {"soe_password": PW}})
+            ids.append(wait(c, r.json()["run_id"])["id"])
+        cmp = c.get(f"/api/runs/compare?a={ids[0]}&b={ids[1]}").json()
+        same = c.get(f"/api/runs/compare?a={ids[0]}&b={ids[0]}").json()
+    bench = next(p for p in cmp["params"] if p["key"] == "benchmark")
+    assert bench == {"key": "benchmark", "label": "Benchmark", "a": "Order Entry (SOE)", "b": "Stress Test",
+                     "differs": True}
+    assert cmp["warnings"] and "different benchmarks" in cmp["warnings"][0]
+    assert same["warnings"] == []

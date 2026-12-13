@@ -38,8 +38,11 @@ export const FIELD_UI: Record<string, FieldUi> = {
   users: { label: "Users per PDB (-uc)", group: "Workload" },
   runtime: { label: "Runtime (-rt)", group: "Workload", hint: "HH:MM" },
   charbench_path: { label: "charbench path", group: "Workload" },
-  config_xml: { label: "Config XML (-c)", group: "Workload" },
-  disable_txns: { label: "Disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
+  benchmark: { label: "Benchmark", group: "Workload", hint: "Default benchmark on Run workload and Check connections" },
+  config_xml: { label: "Order Entry config XML (-c)", group: "Workload" },
+  disable_txns: { label: "Order Entry disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
+  stress_config_xml: { label: "Stress Test config XML (-c)", group: "Workload" },
+  stress_disable_txns: { label: "Stress Test disabled transactions (-di)", group: "Workload", hint: "Names from the XML: I,S,U,D; empty = none" },
   start_delay: { label: "Start delay", group: "Workload", unit: "s", hint: "Pause between launches" },
   log_dir: { label: "Log / run directory", group: "Storage" },
 };

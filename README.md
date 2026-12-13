@@ -26,6 +26,8 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
   (SOE, BATCH1_SOE, …) across a PDB range or selection, several sbutil processes at a time.
 * **Check connections** and **Run workload**: parallel SOE login check, then one charbench per PDB,
   live 250-tile grid with per-PDB logs, Stop all, log scan for ORA-/TNS-/exception text.
+  Benchmark: Order Entry (SOE) or the Swingbench Stress Test (`Stress_Test.xml`, its own table, no SOE
+  data needed; see [`docs/OPERATIONS.md`](docs/OPERATIONS.md#stress-test-workload)).
 * **Runs**: history with filters, downloads (files, zip, CSV), comparison of two workload runs (TPS and
   transaction counts from the Swingbench result files, plus per-PDB Swingbench reports made with
   `compareresults2pdf -f A.xml,B.xml` or `results2txt`), crash recovery with Kill leftovers, audit log.

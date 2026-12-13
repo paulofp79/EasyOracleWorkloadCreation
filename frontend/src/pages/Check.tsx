@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
+import { BenchmarkSelect } from "../components/BenchmarkSelect";
 import { validateParams } from "../validators";
 
 // form field -> [label, rule, profile field, unit?, hint?]
@@ -35,7 +36,8 @@ export default function Check() {
 
   useEffect(() => {
     if (profile && !values) {
-      setValues(Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])));
+      setValues({ ...Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])),
+                  benchmark: String(profile.params.benchmark ?? "soe") });
     }
   }, [profile, values]);
 
@@ -78,7 +80,7 @@ export default function Check() {
       <h1>Check connections</h1>
       <p className="muted">
         Logs in as SOE to every PDB through <span className="mono">//SCAN:PORT/&lt;pdb service&gt;</span>, checks that the session
-        is in that PDB and that the four core SOE tables exist. Profile <strong>{profile?.name}</strong>.
+        is in that PDB and, for Order Entry, that the four core SOE tables exist (Stress Test: that the user may create tables). Profile <strong>{profile?.name}</strong>.
       </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         {pdbs && (
@@ -91,6 +93,7 @@ export default function Check() {
         <fieldset>
           <legend>PDBs and connection</legend>
           <div className="fields">
+            <BenchmarkSelect value={values.benchmark} onChange={(v) => set("benchmark", v)} />
             {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
               <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
                          wide={f === "log_dir" || f === "scan_host"} onChange={(v) => set(f, v)} />

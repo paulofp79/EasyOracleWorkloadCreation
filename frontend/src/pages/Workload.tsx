@@ -4,8 +4,15 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
+import { BenchmarkSelect } from "../components/BenchmarkSelect";
 import { fmtDuration } from "../components/states";
 import { validateParams } from "../validators";
+
+// Profile fields that hold config_xml / disable_txns for each benchmark.
+const BENCH_FIELDS: Record<string, { config_xml: string; disable_txns: string }> = {
+  soe: { config_xml: "config_xml", disable_txns: "disable_txns" },
+  stresstest: { config_xml: "stress_config_xml", disable_txns: "stress_disable_txns" },
+};
 
 // field, label, rule, profile field, unit, hint
 const FIELDS: [string, string, string, string, string?, string?][] = [
@@ -15,7 +22,7 @@ const FIELDS: [string, string, string, string, string?, string?][] = [
   ["schema_prefix", "Schema prefix", "schema_prefix", "schema_prefix", undefined, "Empty = SOE; BATCH1 = user BATCH1_SOE"],
   ["users", "Users per PDB (-uc)", "positive_int", "users"],
   ["runtime", "Runtime (-rt)", "runtime", "runtime", undefined, "HH:MM"],
-  ["disable_txns", "Disabled transactions (-di)", "disable_txns", "disable_txns", undefined, "Empty = none"],
+  ["disable_txns", "Disabled transactions (-di)", "disable_txns", "disable_txns", undefined, "Short names from the config XML; empty = none"],
   ["start_delay", "Start delay", "start_delay", "start_delay", "s", "Pause between two launches"],
   ["scan_host", "SCAN host", "scan_host", "scan_host"],
   ["scan_port", "SCAN port", "scan_port", "scan_port"],
@@ -44,7 +51,11 @@ export default function Workload() {
 
   useEffect(() => {
     if (profile && !values) {
-      setValues(Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])));
+      const bench = String(profile.params.benchmark ?? "soe");
+      const bf = BENCH_FIELDS[bench] ?? BENCH_FIELDS.soe;
+      setValues({ ...Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])),
+                  benchmark: bench, config_xml: String(profile.params[bf.config_xml] ?? ""),
+                  disable_txns: String(profile.params[bf.disable_txns] ?? "") });
       setSkip(Boolean(profile.params.skip_unreachable));
     }
   }, [profile, values]);
@@ -68,6 +79,14 @@ export default function Workload() {
 
   if (!values) return <h1>Run workload</h1>;
   const set = (k: string, v: string) => { setValues({ ...values, [k]: v }); reset(); setServerErrors(({ [k]: _x, ...r }) => r); };
+  const setBenchmark = (bench: string) => {
+    const bf = BENCH_FIELDS[bench] ?? BENCH_FIELDS.soe;
+    setValues({ ...values, benchmark: bench, config_xml: String(profile?.params[bf.config_xml] ?? ""),
+                disable_txns: String(profile?.params[bf.disable_txns] ?? "") });
+    reset();
+    setServerErrors(({ benchmark: _a, config_xml: _b, disable_txns: _c, ...r }) => r);
+  };
+  const stress = values.benchmark === "stresstest";
   const load = plan?.load;
   const blockers: string[] = [];
   if (!plan) blockers.push("run the plan");
@@ -80,8 +99,10 @@ export default function Workload() {
     <>
       <h1>Run workload</h1>
       <p className="muted">
-        Checks the SOE connection to every PDB first; if allowed, starts one <span className="mono">charbench</span> per PDB,
+        Checks the connection to every PDB first; if allowed, starts one <span className="mono">charbench</span> per PDB,
         all at once, and monitors them live. Logs are scanned for ORA-/TNS-/exception text at the end.
+        {stress && <> The Stress Test does not use the SOE data: each charbench drops and recreates{" "}
+          <span className="mono">stressTestTable</span> in the schema and runs inserts, selects, updates and deletes on it.</>}
       </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         {pdbs && (
@@ -93,6 +114,7 @@ export default function Workload() {
         <fieldset>
           <legend>Workload</legend>
           <div className="fields">
+            <BenchmarkSelect value={values.benchmark} onChange={setBenchmark} />
             {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
               <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint}
                          wide={WIDE.has(f)} onChange={(v) => set(f, v)} />

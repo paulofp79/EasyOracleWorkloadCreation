@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BenchmarkSelect } from "../components/BenchmarkSelect";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, type FieldMeta, type Params, type Profile } from "../api/client";
 import { FIELD_UI, GROUPS } from "../fields";
@@ -25,6 +26,9 @@ function Field({ name, meta, value, error, onChange }: {
         {ui.hint && <small className="hint">{ui.hint}</small>}
       </div>
     );
+  }
+  if (meta.rule === "benchmark") {
+    return <BenchmarkSelect id={id} value={String(value ?? "soe")} onChange={onChange} hint={ui.hint} />;
   }
   if (meta.rule === "cdb_connect") {
     return (

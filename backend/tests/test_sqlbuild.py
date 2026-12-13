@@ -210,3 +210,29 @@ def test_error_regex_matches_script():
                    "ORA-1234 short", "TNS-12541:\tno listener", "Connection reset by peer"])
     assert r.error_lines == 3 and r.first_error.startswith("java.sql.SQLException: ORA-00942")
     assert scan_text(["x" * 300 + " Exception"]).first_error == "x" * 150
+
+
+def test_stress_check_sql_counts_create_table_privileges():
+    from app.parsing import parse_check
+    sql = check_sql("Pw_1", "//scan:1521/pdbpp_001.us", "soe", "stresstest")
+    assert 'CONNECT soe/"Pw_1"@//scan:1521/pdbpp_001.us' in sql
+    assert "FROM session_privs WHERE privilege IN ('CREATE TABLE','CREATE ANY TABLE')" in sql
+    assert "user_tables" not in sql
+    assert check_sql("Pw_1", "//x/y", "soe", "soe") == check_sql("Pw_1", "//x/y")
+    ok = parse_check("PDBPP_001", "SOE_CHECK_OK|PDBPP_001|inst1|1\n", 0, False, 10, "stresstest")
+    assert ok.status == "OK" and ok.instance == "inst1"
+    no = parse_check("PDBPP_001", "SOE_CHECK_OK|PDBPP_001|inst1|0\n", 0, False, 10, "stresstest")
+    assert no.status == "FAIL" and "cannot create tables" in no.detail
+    assert parse_check("PDBPP_001", "SOE_CHECK_OK|PDBPP_001|inst1|1\n", 0, False, 10).status == "FAIL"
+
+
+def test_read_swingbench_configs():
+    from pathlib import Path
+    from app.swingconfig import read_config, unknown_disabled
+    cfgs = Path(__file__).resolve().parents[2] / "tools" / "stubs" / "sim-swingbench" / "configs"
+    st = read_config(cfgs / "Stress_Test.xml")
+    assert st.name == "Stress Test" and st.short_names == ["I", "S", "U", "D"] and st.benchmark == "stresstest"
+    soe = read_config(cfgs / "SOE_Server_Side_V2.xml")
+    assert soe.benchmark == "soe" and {"SQ", "WQ", "WA"} <= set(soe.short_names)
+    assert unknown_disabled(st, "") == [] and unknown_disabled(st, "i,D") == []
+    assert unknown_disabled(st, "SQ,D") == ["SQ"]

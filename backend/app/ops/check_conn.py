@@ -45,7 +45,8 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 return
             ctx.set_item(pdb, state="checking", started_at=utcnow())
             r = await ctx.runner.run(
-                NOLOG, stdin_text=check_sql(password, connect_for(p, pdb), login_user(p.get("schema_prefix", ""))),
+                NOLOG, stdin_text=check_sql(password, connect_for(p, pdb), login_user(p.get("schema_prefix", "")),
+                                             p.get("benchmark", "soe")),
                 log_path=conn_dir / f"{pdb}.log",
                 timeout=p["check_timeout"], timeout_grace=TIMEOUT_GRACE,
                 on_start=lambda res: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid, proc_starttime=res.starttime))
@@ -53,7 +54,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped by the user",
                              exit_code=r.exit_code)
                 return
-            res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"])
+            res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"], p.get("benchmark", "soe"))
             results[pdb] = res
             ctx.set_item(pdb, state=ok_state if res.status == "OK" else fail_state, check_status=res.status,
                          check_detail=res.detail, instance=res.instance, exit_code=r.exit_code,
@@ -84,9 +85,9 @@ def check_summary(pdbs: list[str], results: dict[str, Any]) -> dict[str, Any]:
 class CheckConnections(Operation):
     type = "check"
     PARAMS = {**CONNECTION_PARAMS, **CHECK_PARAMS, "first": "pdb_number", "last": "pdb_number"}
-    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix"}
+    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "benchmark": "benchmark"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "workload_first", "last": "workload_last",
-                        "schema_prefix": "schema_prefix",
+                        "schema_prefix": "schema_prefix", "benchmark": "benchmark",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
                         "check_timeout": "check_timeout", "check_parallel": "check_parallel", "log_dir": "log_dir",
                         "cdb_connect": "cdb_connect", "cdb_service": "cdb_service"}
@@ -110,6 +111,8 @@ class CheckConnections(Operation):
             text += f"   # app: only the {len(p['pdbs'])} selected PDBs"
         if p.get("schema_prefix"):
             text += f"   # app: schema {schema_user(p['schema_prefix'])} (the script always uses SOE)"
+        if p.get("benchmark") == "stresstest":
+            text += "   # app: Stress Test check (CREATE TABLE privilege; the script checks SOE tables)"
         return text
 
     async def plan(self) -> dict[str, Any]:
@@ -132,13 +135,15 @@ class CheckConnections(Operation):
                          if not_open else []),
             "example_connect": connect_for(self.params, pdbs[0]),
             "schema_user": schema_user(self.params.get("schema_prefix", "")),
+            "benchmark": self.params.get("benchmark", "soe"),
             "equivalent_command": self.equivalent_command(),
         }
 
     async def execute(self, ctx) -> tuple[str, dict[str, Any]]:
         pdbs = self.targets()
         ctx.update_run(phase="check")
-        ctx.log(f"checking SOE connections to {len(pdbs)} PDB(s), {self.params['check_parallel']} at a time, "
+        what = "Stress Test" if self.params.get("benchmark") == "stresstest" else "SOE"
+        ctx.log(f"checking {what} connections to {len(pdbs)} PDB(s), {self.params['check_parallel']} at a time, "
                 f"timeout {self.params['check_timeout']}s")
         try:
             results = await run_checks(ctx, pdbs)

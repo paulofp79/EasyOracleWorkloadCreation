@@ -34,8 +34,9 @@ class CheckResult:
     instance: str | None = None
 
 
-def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> CheckResult:
-    """Same decision as check_pdb() in run_charbench_all_pdbs.sh."""
+def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int,
+                benchmark: str = "soe") -> CheckResult:
+    """Same decision as check_pdb() in run_charbench_all_pdbs.sh (Stress Test: CREATE TABLE instead of tables)."""
     line = next((ln for ln in output.splitlines() if ln.startswith(SOE_CHECK_TOKEN)), None)
     if line is not None:
         parts = line.split("|")
@@ -43,7 +44,10 @@ def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, t
         con, inst, ntab = (re.sub(r"\s", "", p) for p in parts[1:4])
         if con.upper() != pdb.upper():
             return CheckResult("FAIL", _clean(f"connected to container {con}, expected {pdb}"))
-        if ntab != "4":
+        if benchmark == "stresstest":
+            if not ntab.isdigit() or ntab == "0":
+                return CheckResult("FAIL", _clean("user cannot create tables (the Stress Test creates stressTestTable)"))
+        elif ntab != "4":
             return CheckResult("FAIL", _clean(f"SOE schema missing or incomplete ({ntab}/4 core tables)"))
         return CheckResult("OK", _clean(inst), inst)
     if timed_out or exit_code in TIMEOUT_CODES:

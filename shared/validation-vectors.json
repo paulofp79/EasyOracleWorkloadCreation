@@ -462,5 +462,18 @@
         1
       ]
     ]
+  },
+  "benchmark": {
+    "valid": [
+      "soe",
+      "stresstest"
+    ],
+    "invalid": [
+      "",
+      "SOE",
+      "stress",
+      "x",
+      true
+    ]
   }
 }

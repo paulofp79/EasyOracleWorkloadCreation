@@ -35,6 +35,7 @@ def seed_profiles(db: Database, settings: Settings) -> None:
             sbutil_path=str(STUB_DIR / "sbutil"),
             charbench_path=str(STUB_DIR / "charbench"),
             config_xml=str(STUB_DIR / "sim-swingbench" / "configs" / "SOE_Server_Side_V2.xml"),
+            stress_config_xml=str(STUB_DIR / "sim-swingbench" / "configs" / "Stress_Test.xml"),
             log_dir=str(settings.sim_root / "logs"),
             cdb_service="simcdb.example.com",
             load_first=1, load_last=250,

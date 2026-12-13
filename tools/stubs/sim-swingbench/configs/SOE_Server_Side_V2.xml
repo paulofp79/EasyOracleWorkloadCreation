@@ -1,3 +1,72 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Placeholder Swingbench config used only in simulation mode. -->
-<SwingBenchConfiguration Name="Simulated SOE Server Side V2"/>
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Simulation-mode stand-in for SOE_Server_Side_V2.xml: only the parts the app reads (Name, TransactionList). -->
+<SwingBenchConfiguration xmlns="http://www.dominicgiles.com/swingbench/config">
+    <Name>"Order Entry (PLSQL) V2"</Name>
+    <Load>
+        <TransactionList>
+            <Transaction>
+                <Id>Customer Registration</Id>
+                <ShortName>NC</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.NewCustomerProcessV2</ClassName>
+                <Weight>15</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Update Customer Details</Id>
+                <ShortName>UC</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.UpdateCustomerDetailsV2</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Browse Products</Id>
+                <ShortName>BP</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.BrowseProducts</ClassName>
+                <Weight>50</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Order Products</Id>
+                <ShortName>OP</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.NewOrderProcess</ClassName>
+                <Weight>40</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Process Orders</Id>
+                <ShortName>PO</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.ProcessOrders</ClassName>
+                <Weight>5</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Browse Orders</Id>
+                <ShortName>BO</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.BrowseAndUpdateOrders</ClassName>
+                <Weight>5</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Sales Rep Query</Id>
+                <ShortName>SQ</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.SalesRepsOrdersQuery</ClassName>
+                <Weight>2</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Warehouse Query</Id>
+                <ShortName>WQ</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.WarehouseOrdersQuery</ClassName>
+                <Weight>2</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Warehouse Activity Query</Id>
+                <ShortName>WA</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.orderentryplsql.WarehouseActivityQuery</ClassName>
+                <Weight>2</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+        </TransactionList>
+    </Load>
+</SwingBenchConfiguration>

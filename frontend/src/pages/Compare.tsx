@@ -176,6 +176,7 @@ export default function Compare() {
           </section>
         ))}
       </div>
+      {data.warnings?.map((w) => <p key={w} className="text-warn">! {w}</p>)}
       <CompareKpis metrics={data.metrics} />
       <p className="muted small">
         Outcome and per-PDB rows use exit codes, durations and error lines from the charbench logs, plus TPS and

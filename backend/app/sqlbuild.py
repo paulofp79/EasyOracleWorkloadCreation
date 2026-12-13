@@ -63,8 +63,24 @@ EXIT
 """
 
 
-def check_sql(soe_password: str, connect: str, user: str = "soe") -> str:
-    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check."""
+STRESS_CHECK_PRIVS = ("CREATE TABLE", "CREATE ANY TABLE")
+
+
+def check_sql(soe_password: str, connect: str, user: str = "soe", benchmark: str = "soe") -> str:
+    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check.
+
+    benchmark="stresstest": the last field counts CREATE TABLE privileges instead of SOE tables, because
+    the Stress Test drops and creates its own table (stressTestTable) when charbench starts."""
+    if benchmark == "stresstest":
+        privs = ",".join(f"'{t}'" for t in STRESS_CHECK_PRIVS)
+        return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+CONNECT {user}/"{soe_password}"@{connect}
+SELECT '{SOE_CHECK_TOKEN}' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM session_privs WHERE privilege IN ({privs})) FROM dual;
+EXIT
+"""
     tables = ",".join(f"'{t}'" for t in SOE_CORE_TABLES)
     return f"""WHENEVER SQLERROR EXIT FAILURE
 SET DEFINE OFF

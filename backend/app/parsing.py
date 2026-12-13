@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .sqlbuild import PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN
+from .sqlbuild import PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
 TIMEOUT_CODES = (124, 137)          # GNU timeout / SIGKILL, as the script checks
@@ -32,6 +32,7 @@ class CheckResult:
     status: str            # OK | FAIL
     detail: str            # instance name when OK, reason when FAIL
     instance: str | None = None
+    ids: "IdsResult | None" = field(default=None, compare=False)   # customer ID check, when it ran
 
 
 def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> CheckResult:
@@ -50,6 +51,56 @@ def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, t
         return CheckResult("FAIL", f"timed out after {timeout_s}s")
     reason = first_error(output) or f"no output from sqlplus (exit code {exit_code})"
     return CheckResult("FAIL", _clean(reason))
+
+
+SPARSE_IDS_WARN_PCT = 5.0       # warn when more than this share of the customer ID range has no row
+
+
+@dataclass
+class IdsResult:
+    ok: bool                    # the query ran and returned a range
+    lo: int | None = None
+    hi: int | None = None
+    found: int | None = None
+    source: str = ""            # META (ORDERENTRY_METADATA) | TABLE (min/max of CUSTOMERS)
+    error: str = ""
+
+    @property
+    def missing_pct(self) -> float | None:
+        if not self.ok or self.lo is None or self.hi is None or self.found is None or self.hi < self.lo:
+            return None
+        size = self.hi - self.lo + 1
+        return round(100.0 * (size - min(self.found, size)) / size, 1)
+
+    @property
+    def warning(self) -> str | None:
+        """Text for the PDB when the workload would hit missing customers, or the ID check failed."""
+        if not self.ok:
+            return _clean(f"customer ID check did not run: {self.error}")
+        pct = self.missing_pct
+        if pct is None:
+            return _clean(f"customer ID range is empty ({self.lo}..{self.hi})")
+        if pct <= SPARSE_IDS_WARN_PCT:
+            return None
+        where = "ORDERENTRY_METADATA" if self.source == "META" else "CUSTOMERS min/max"
+        return _clean(f"SOE customer IDs sparse: {pct}% of {self.lo}..{self.hi} ({where}) have no customer; "
+                      f"New Order fails with ORA-01403 on about that share")
+
+
+def parse_soe_ids(output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> IdsResult:
+    for ln in output.splitlines():
+        if ln.startswith(SOE_IDS_TOKEN):
+            parts = [p.strip() for p in ln[len(SOE_IDS_TOKEN):].split("|")]
+            try:
+                src, lo, hi, found = parts[0], int(parts[1]), int(parts[2]), int(parts[3])
+            except (IndexError, ValueError):
+                return IdsResult(False, error=f"unexpected output: {ln.strip()}")
+            return IdsResult(True, lo, hi, found, src)
+        if ln.startswith(SOE_IDS_ERR_TOKEN):
+            return IdsResult(False, error=ln[len(SOE_IDS_ERR_TOKEN):].strip() or "unknown error")
+    if timed_out or exit_code in TIMEOUT_CODES:
+        return IdsResult(False, error=f"timed out after {timeout_s}s")
+    return IdsResult(False, error=first_error(output) or f"no output from sqlplus (exit code {exit_code})")
 
 
 @dataclass

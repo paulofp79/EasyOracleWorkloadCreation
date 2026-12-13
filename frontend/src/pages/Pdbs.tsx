@@ -7,10 +7,10 @@ import { fmtTime } from "../components/states";
 
 const MODE_SHORT: Record<string, string> = { "READ WRITE": "RW", "READ ONLY": "RO", MOUNTED: "MNT", MIGRATE: "MIG" };
 
-type StateFilter = "all" | "open" | "not_open" | "check_ok" | "check_fail" | "never_checked" | "soe" | "no_soe";
+type StateFilter = "all" | "open" | "not_open" | "check_ok" | "check_fail" | "check_warn" | "never_checked" | "soe" | "no_soe";
 const FILTERS: [StateFilter, string][] = [
   ["all", "All PDBs"], ["open", "Open READ WRITE on all instances"], ["not_open", "Not open on every instance"],
-  ["check_ok", "Last check OK"], ["check_fail", "Last check failed"], ["never_checked", "Never checked"],
+  ["check_ok", "Last check OK"], ["check_fail", "Last check failed"], ["check_warn", "Last check warned"], ["never_checked", "Never checked"],
   ["soe", "SOE loaded by this tool"], ["no_soe", "SOE not loaded by this tool"],
 ];
 
@@ -21,6 +21,7 @@ function matches(p: InventoryPdb, f: StateFilter): boolean {
     case "not_open": return p.rw_instances < p.n_instances;
     case "check_ok": return p.last_check?.status === "OK";
     case "check_fail": return p.last_check?.status === "FAIL";
+    case "check_warn": return !!p.last_check?.warning;
     case "never_checked": return !p.last_check;
     case "soe": return !!p.soe_loaded;
     case "no_soe": return !p.soe_loaded;
@@ -188,9 +189,11 @@ export default function Pdbs() {
                       : <span className="muted">—</span>}
                   </span>
                   <SizeCell name={p.name} sizes={sizes.data} loading={sizes.isFetching} />
-                  <span role="cell" className="small mono ellipsis" title={lc?.detail}>
+                  <span role="cell" className="small mono ellipsis" title={lc?.warning ? `${lc.detail}\n${lc.warning}` : lc?.detail}>
                     {lc ? (lc.status === "OK"
-                      ? <span className="text-ok">✓ OK {lc.instance}{lc.schema_user && lc.schema_user !== "SOE" ? ` · ${lc.schema_user}` : ""}</span>
+                      ? lc.warning
+                        ? <span className="text-warn">! OK {lc.instance} · {lc.warning}</span>
+                        : <span className="text-ok">✓ OK {lc.instance}{lc.schema_user && lc.schema_user !== "SOE" ? ` · ${lc.schema_user}` : ""}</span>
                       : <span className="text-fail">✕ {lc.detail}</span>) : <span className="muted">never</span>}
                   </span>
                   <span role="cell" className="small muted">

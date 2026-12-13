@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 ROLE_ADMIN, ROLE_OPERATOR = "admin", "operator"
 ROLES = (ROLE_ADMIN, ROLE_OPERATOR)
@@ -42,6 +42,7 @@ class Database:
             self.conn.executescript(SCHEMA_FILE.read_text())
             self._migrate_v3()
             self._migrate_v4()
+            self._migrate_v5()
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _columns(self, table: str) -> set[str]:
@@ -75,6 +76,13 @@ class Database:
             if self.count_admins() == 0:
                 self.conn.execute("UPDATE users SET role = 'admin' WHERE username = "
                                   "(SELECT username FROM users ORDER BY created_at, username LIMIT 1)")
+
+    def _migrate_v5(self) -> None:
+        """v5: warnings of the SOE customer ID check (sparse IDs make New Order fail with ORA-01403)."""
+        if "check_warning" not in self._columns("run_items"):
+            self.conn.execute("ALTER TABLE run_items ADD COLUMN check_warning TEXT")
+        if "warning" not in self._columns("last_checks"):
+            self.conn.execute("ALTER TABLE last_checks ADD COLUMN warning TEXT")
 
     def tx(self):
         return _Tx(self.conn)
@@ -205,7 +213,7 @@ class Database:
         return {r["state"]: r["n"] for r in rows}
 
     ITEM_FIELDS = ("state", "con_uid", "check_status", "check_detail", "instance", "pid", "pgid", "proc_starttime",
-                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error")
+                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error", "check_warning")
 
     def get_items(self, run_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM run_items WHERE run_id = ? ORDER BY ord", (run_id,)).fetchall()
@@ -257,14 +265,14 @@ class Database:
 
     # ---- per-PDB state kept across runs ----------------------------------------------------
     def upsert_last_check(self, pdb: str, status: str, detail: str, instance: str | None, run_id: str,
-                          schema_user: str = "SOE") -> None:
+                          schema_user: str = "SOE", warning: str | None = None) -> None:
         self.conn.execute(
-            "INSERT INTO last_checks(pdb, status, detail, instance, checked_at, run_id, schema_user) "
-            "VALUES (?,?,?,?,?,?,?) "
+            "INSERT INTO last_checks(pdb, status, detail, instance, checked_at, run_id, schema_user, warning) "
+            "VALUES (?,?,?,?,?,?,?,?) "
             "ON CONFLICT(pdb) DO UPDATE SET status = excluded.status, detail = excluded.detail, "
             "instance = excluded.instance, checked_at = excluded.checked_at, run_id = excluded.run_id, "
-            "schema_user = excluded.schema_user",
-            (pdb, status, detail, instance, utcnow(), run_id, schema_user))
+            "schema_user = excluded.schema_user, warning = excluded.warning",
+            (pdb, status, detail, instance, utcnow(), run_id, schema_user, warning))
 
     def last_checks(self, prefix: str) -> dict[str, dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM last_checks WHERE pdb LIKE ? || '\\_%' ESCAPE '\\'",

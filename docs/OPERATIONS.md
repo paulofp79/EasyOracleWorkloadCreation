@@ -136,6 +136,10 @@ PDBs page):
   that failed or did not start. A failed sbutil may have duplicated part of the tables; look at its log
   before retrying.
 * The SYS password is only needed in remote mode (the pre-flight check that the PDBs are open).
+* Each schema's customer IDs are checked before sbutil runs. `sbutil -dup` copies CUSTOMERS with an offset of
+  `max(customer_id)`, gaps included, and then widens `ORDERENTRY_METADATA` to the new range. A schema where
+  more than 5% of that range has no customer is not increased unless "Allow sparse customer IDs" is ticked:
+  reload it instead (see Troubleshooting, ORA-01403).
 
 ## Troubleshooting
 
@@ -150,6 +154,7 @@ PDBs page):
 | *session is in X, expected CDB$ROOT* | The configured CDB service points at a PDB; use the CDB root service. |
 | Load blocked: *not open READ WRITE* | Open the listed PDBs (`ALTER PLUGGABLE DATABASE ... OPEN INSTANCES=ALL`) or adjust the range. |
 | Workload blocked by the connection check | Fix the listed PDBs or tick "Skip unreachable PDBs". |
+| Many failed transactions, charbench shows `ORA-01403: no data found` once | New Order picked customer IDs that have no row. The connection check warns "SOE customer IDs sparse: N% …" for these PDBs (PDBs page: filter "Last check warned"). Swingbench draws IDs uniformly from `SOE_MIN/MAX_CUSTOMER_ID` in `ORDERENTRY_METADATA`; gaps come from `customer_seq` (`cache 100000`, lost on instance restart, one block per RAC instance) and are copied into that range by Increase SOE. Fixing the metadata does not help when the gaps are inside the range: reload the schema, and run Increase SOE right after the load, before any workload. |
 | Words like `soe` appear as `********` in logs | The password equals that word; masking errs on the safe side. Use a stronger password. |
 | Run *interrupted* after a restart | The app stopped mid-run; logs are kept. Use **Kill leftovers** if processes are still listed. |
 

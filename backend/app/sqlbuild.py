@@ -10,6 +10,8 @@ PDB_TOKEN = "PDB|"
 SEG_TOKEN = "SEG|"
 SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
+SOE_IDS_TOKEN = "SOE_IDS|"
+SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
 _HEADER = """WHENEVER OSERROR EXIT FAILURE
@@ -99,6 +101,45 @@ SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
 SET LINESIZE 300 TRIMSPOOL ON
 CONNECT {user}/"{soe_password}"@{connect}
 SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM user_tables WHERE table_name IN ({tables})) FROM dual;
+EXIT
+"""
+
+
+def soe_ids_sql(soe_password: str, connect: str, user: str = "soe") -> str:
+    """Customer ID range the SOE workload draws from, and how many customers really exist in it.
+
+    Swingbench's New Order transaction picks a random customer ID between SOE_MIN_CUSTOMER_ID and
+    SOE_MAX_CUSTOMER_ID of ORDERENTRY_METADATA (or min/max(customer_id) when that table does not
+    exist) and fails with ORA-01403 when that ID has no CUSTOMERS row. Never raises: any error is
+    reported on a SOE_IDS_ERR| line so the caller can treat it as a warning."""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+DECLARE
+  lo NUMBER;
+  hi NUMBER;
+  found NUMBER;
+  src VARCHAR2(5) := 'META';
+BEGIN
+  BEGIN
+    EXECUTE IMMEDIATE q'[SELECT MAX(CASE WHEN metadata_key = 'SOE_MIN_CUSTOMER_ID' THEN TO_NUMBER(metadata_value) END), MAX(CASE WHEN metadata_key = 'SOE_MAX_CUSTOMER_ID' THEN TO_NUMBER(metadata_value) END) FROM orderentry_metadata]' INTO lo, hi;
+  EXCEPTION WHEN OTHERS THEN
+    lo := NULL;
+    hi := NULL;
+  END;
+  IF lo IS NULL OR hi IS NULL THEN
+    src := 'TABLE';
+    SELECT MIN(customer_id), MAX(customer_id) INTO lo, hi FROM customers;
+  END IF;
+  SELECT COUNT(*) INTO found FROM customers WHERE customer_id BETWEEN lo AND hi;
+  DBMS_OUTPUT.PUT_LINE('{SOE_IDS_TOKEN}' || src || '|' || lo || '|' || hi || '|' || found);
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SOE_IDS_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
 EXIT
 """
 

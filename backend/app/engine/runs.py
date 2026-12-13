@@ -125,8 +125,9 @@ class RunContext:
         item = self.items[pdb]
         if "detail" in fields and isinstance(fields["detail"], str):
             fields["detail"] = self.redactor.text(fields["detail"])
-        if "check_detail" in fields and isinstance(fields["check_detail"], str):
-            fields["check_detail"] = self.redactor.text(fields["check_detail"])
+        for k in ("check_detail", "check_warning"):
+            if k in fields and isinstance(fields[k], str):
+                fields[k] = self.redactor.text(fields[k])
         item.update(fields)
         self._dirty.add(pdb)
         running = sum(1 for it in self.items.values() if it["state"] in ("checking", "running"))

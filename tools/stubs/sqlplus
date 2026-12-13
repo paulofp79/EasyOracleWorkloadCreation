@@ -229,6 +229,17 @@ def run_nolog(sql):
                 "SP2-0640: Not connected")
         return 0
     sim.delay("check_ok")
+    if "'SOE_IDS|'" in sql:
+        # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.
+        if m.group(1).upper() not in sim.schemas(p) or scen == "no_schema":
+            sim.out("SOE_IDS_ERR|ORA-00942: table or view does not exist")
+        elif sim.pdb_scenario(pdb, "ids") == "sparse":
+            sim.out("SOE_IDS|META|1|5306686|1818112")
+        elif sim.pdb_scenario(pdb, "ids") == "hang":
+            sim.sim_sleep(3600)
+        else:
+            sim.out("SOE_IDS|META|1|1000000|1000000")
+        return 0
     instances = sim.SCENARIO["cdb"].get("instances", ["inst1"])
     inst = instances[sum(map(ord, pdb)) % len(instances)]
     con = "CDB$ROOT" if scen == "wrong_container" else pdb

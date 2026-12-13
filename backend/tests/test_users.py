@@ -185,7 +185,7 @@ def test_migration_v4(tmp_path, users, admins):
     rows = db.user_rows()
     assert [r["username"] for r in rows if r["role"] == "admin"] == admins
     assert all(r["role"] == "operator" for r in rows if r["username"] not in admins)
-    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 5
     db.close()
 
 

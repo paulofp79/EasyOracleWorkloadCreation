@@ -21,6 +21,26 @@ it was executing is marked *interrupted*; under systemd the remaining processes 
 are stopped with it. If the app was killed outside systemd, the run page lists processes that are still
 alive and offers **Kill leftovers**.
 
+### Start and stop script
+
+`scripts/appctl.sh` does the same with one command, with or without systemd:
+
+```bash
+scripts/appctl.sh status      # running?, URL, health, runs in progress (exit 3 = not running)
+scripts/appctl.sh start       # waits until /api/health answers; shows the log if it does not come up
+scripts/appctl.sh stop        # refused while a run is in progress (exit 3); --force stops it anyway
+scripts/appctl.sh restart     # same check as stop
+scripts/appctl.sh logs        # follow the log
+```
+
+* With the systemd unit installed it calls `systemctl` (through `sudo` when not root). Without it
+  (`--mode process`, or no unit), it starts `python -m app` in the background as the current user
+  (never as root), with `app.pid` and `app.log` next to the database (default `~/.pdb-orchestrator/`).
+  Settings are read from `/etc/pdb-orchestrator/orchestrator.env` when readable, or from
+  `--env-file FILE` (same `KEY=VALUE` format), on top of the current environment.
+* Stop sends TERM to the app, which stops a run's processes itself; after `--timeout` seconds
+  (default 30) the whole process group is killed, as systemd does.
+
 ## Settings (environment)
 
 | Variable | Default | Meaning |

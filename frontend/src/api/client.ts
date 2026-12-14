@@ -164,6 +164,9 @@ export interface Plan {
   warnings: string[];
   example_connect?: string;
   schema_user?: string;
+  login_user?: string;
+  run_as_user?: string | null;
+  run_as_sql?: string | null;
   tablespace?: string;
   schemas?: string[];
   pdb_count?: number;

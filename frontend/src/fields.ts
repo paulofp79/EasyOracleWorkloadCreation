@@ -41,6 +41,7 @@ export const FIELD_UI: Record<string, FieldUi> = {
   config_xml: { label: "Config XML (-c)", group: "Workload" },
   disable_txns: { label: "Disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
   start_delay: { label: "Start delay", group: "Workload", unit: "s", hint: "Pause between launches" },
+  workload_user: { label: "Run as user", group: "Workload", hint: "Empty = the schema owner (SOE); e.g. SOE_APP" },
   log_dir: { label: "Log / run directory", group: "Storage" },
 };
 
@@ -149,8 +150,15 @@ export const FIELD_INFO: Record<string, string> = {
     + "(ADMINISTER KEY MANAGEMENT SET KEY). Used for this run only, never stored.",
   soe_password_check: "Password of the SOE schema user in the PDBs, used to log in to each one. Kept in server "
     + "memory for this run only and passed to sqlplus on standard input.",
-  soe_password_workload: "Password of the SOE schema user in the PDBs, used for the connection check and by "
-    + "charbench. Kept for this run only and masked in every log.",
+  soe_password_workload: "Password of the user that logs in to the PDBs (the SOE schema user, or the Run as "
+    + "user when one is set), used for the connection check and by charbench. Kept for this run only and masked "
+    + "in every log.",
+  workload_user: "Another database user that runs the workload on the SOE schema instead of the schema owner, "
+    + "e.g. SOE_APP. Leave it empty to log in as SOE (or <PREFIX>_SOE). The user must exist in every PDB with "
+    + "SELECT, INSERT, UPDATE and DELETE on the schema's tables, SELECT on its sequences and EXECUTE on its "
+    + "ORDERENTRY package, and the unqualified names Swingbench uses must resolve to the schema (synonyms, or a "
+    + "logon trigger that sets CURRENT_SCHEMA). The connection check verifies this; the plan shows SQL that "
+    + "sets it up.",
   soe_password_load: "Password oewizard gives the new schema user (-p). Use the same one later for checks and "
     + "workloads. Kept for this run only and masked in every log.",
   soe_password_increase: "Password of the schema users being increased (sbutil -p). It must be the same for "
@@ -184,7 +192,8 @@ const PAGE_INFO: Record<Page, Record<string, string>> = {
     dup: FIELD_INFO.sbutil_dup, parallel: FIELD_INFO.grow_parallel,
   },
   check: { first: rangeFirst("to check"), last: rangeLast("to check") },
-  workload: { first: rangeFirst("to run the workload on"), last: rangeLast("to run the workload on") },
+  workload: { first: rangeFirst("to run the workload on"), last: rangeLast("to run the workload on"),
+    run_as_user: FIELD_INFO.workload_user },
 };
 
 /** Explanation for a field of one of the run forms: page-specific text first, then the shared one. */

@@ -382,6 +382,27 @@
       "B'X"
     ]
   },
+  "oracle_user": {
+    "valid": [
+      "",
+      "SOE_APP",
+      "soe_app",
+      "A",
+      "APP$1",
+      "APP#X",
+      "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    ],
+    "invalid": [
+      "1APP",
+      "_APP",
+      "SOE-APP",
+      "SOE APP",
+      "APP'X",
+      "APP\"X",
+      "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "APP;DROP"
+    ]
+  },
   "schema_prefixes": {
     "valid": [
       [

@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .sqlbuild import PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN
+from .sqlbuild import (PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN,
+                       SOE_RESOLVE_TOKEN)
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
 TIMEOUT_CODES = (124, 137)          # GNU timeout / SIGKILL, as the script checks
@@ -33,11 +34,24 @@ class CheckResult:
     detail: str            # instance name when OK, reason when FAIL
     instance: str | None = None
     ids: "IdsResult | None" = field(default=None, compare=False)   # customer ID check, when it ran
+    warning: str | None = field(default=None, compare=False)       # run-as user: ORDERENTRY not resolved
+
+    @property
+    def warnings(self) -> str | None:
+        """Every warning of the check (run-as access, customer IDs), or None."""
+        parts = [w for w in (self.warning, self.ids.warning if self.ids is not None else None) if w]
+        return _clean("; ".join(parts)) if parts else None
 
 
-def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> CheckResult:
-    """Same decision as check_pdb() in run_charbench_all_pdbs.sh."""
-    line = next((ln for ln in output.splitlines() if ln.startswith(SOE_CHECK_TOKEN)), None)
+def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int,
+                run_as: str = "", owner: str = "SOE") -> CheckResult:
+    """Same decision as check_pdb() in run_charbench_all_pdbs.sh.
+
+    run_as: the user that logged in when it is not the schema owner (see sqlbuild.check_sql): it must see
+    the owner's core tables and resolve CUSTOMERS without a schema prefix; not resolving the ORDERENTRY
+    package only gives a warning, because client-side configurations do not call it."""
+    lines = output.splitlines()
+    line = next((ln for ln in lines if ln.startswith(SOE_CHECK_TOKEN)), None)
     if line is not None:
         parts = line.split("|")
         parts += [""] * (4 - len(parts))
@@ -45,8 +59,26 @@ def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, t
         if con.upper() != pdb.upper():
             return CheckResult("FAIL", _clean(f"connected to container {con}, expected {pdb}"))
         if ntab != "4":
+            if run_as:
+                return CheckResult("FAIL", _clean(f"{run_as} sees {ntab}/4 core tables of {owner}: {owner} is not "
+                                                  f"loaded or {run_as} lacks grants on its tables"))
             return CheckResult("FAIL", _clean(f"SOE schema missing or incomplete ({ntab}/4 core tables)"))
-        return CheckResult("OK", _clean(inst), inst)
+        warning = None
+        if run_as:
+            res = next((ln for ln in lines if ln.startswith(SOE_RESOLVE_TOKEN)), None)
+            if res is None:
+                reason = first_error(output) or f"no access check result (exit code {exit_code})"
+                return CheckResult("FAIL", _clean(f"{run_as} access check did not finish: {reason}"))
+            what, _, err = res[len(SOE_RESOLVE_TOKEN):].partition("|")
+            err = err.strip()
+            if what == "TABLE":
+                return CheckResult("FAIL", _clean(f"{run_as} cannot use CUSTOMERS without the {owner}. prefix "
+                                                  f"({err}): create synonyms or a logon trigger that sets "
+                                                  f"CURRENT_SCHEMA = {owner}"))
+            if what == "PACKAGE":
+                warning = _clean(f"{run_as} cannot execute {owner}.ORDERENTRY ({err}): server-side "
+                                 f"configs fail; grant EXECUTE and make it resolve")
+        return CheckResult("OK", _clean(inst), inst, warning=warning)
     if timed_out or exit_code in TIMEOUT_CODES:
         return CheckResult("FAIL", f"timed out after {timeout_s}s")
     reason = first_error(output) or f"no output from sqlplus (exit code {exit_code})"

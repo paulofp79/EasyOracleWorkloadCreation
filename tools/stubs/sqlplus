@@ -2,7 +2,7 @@
 """Simulated SQL*Plus. Understands only the statements the orchestrator sends.
 
   sqlplus -L -s / as sysdba   : env check, inventory, create/open/drop PDB, TDE key, GRANT DBA TO soe
-  sqlplus -L -s /nolog        : SOE connection check (CONNECT soe/"pw"@//host:port/service)
+  sqlplus -L -s /nolog        : SOE connection check (CONNECT soe/"pw"@//host:port/service, or a run-as user)
 """
 import os
 import re
@@ -229,9 +229,21 @@ def run_nolog(sql):
                 "SP2-0640: Not connected")
         return 0
     sim.delay("check_ok")
+    # Run-as user (e.g. SOE_APP): any user that is not SOE / <PREFIX>_SOE works on the schema the check names
+    # (ALL_TABLES owner), else on scenario "app_users" {user: schema}, else SOE. Its access is set per PDB with
+    # pdb_scenarios.<PDB>.run_as: no_grants | no_resolve | no_package.
+    user = m.group(1).upper()
+    ownm = re.search(r"all_tables WHERE owner = '(\w+)'", sql)
+    if ownm:
+        owner = ownm.group(1).upper()
+    elif user == "SOE" or user.endswith("_SOE"):
+        owner = user
+    else:
+        owner = sim.SCENARIO.get("app_users", {}).get(user, "SOE").upper()
+    access = sim.pdb_scenario(pdb, "run_as") if owner != user else None
     if "'SOE_IDS|'" in sql:
         # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.
-        if m.group(1).upper() not in sim.schemas(p) or scen == "no_schema":
+        if owner not in sim.schemas(p) or scen == "no_schema" or access in ("no_grants", "no_resolve"):
             sim.out("SOE_IDS_ERR|ORA-00942: table or view does not exist")
         elif sim.pdb_scenario(pdb, "ids") == "sparse":
             sim.out("SOE_IDS|META|1|5306686|1818112")
@@ -243,8 +255,15 @@ def run_nolog(sql):
     instances = sim.SCENARIO["cdb"].get("instances", ["inst1"])
     inst = instances[sum(map(ord, pdb)) % len(instances)]
     con = "CDB$ROOT" if scen == "wrong_container" else pdb
-    tables = 4 if (m.group(1).upper() in sim.schemas(p) and scen != "no_schema") else 0
+    tables = 4 if (owner in sim.schemas(p) and scen != "no_schema" and access != "no_grants") else 0
     sim.out("SOE_CHECK_OK|%s|%s|%d" % (con, inst, tables))
+    if "SOE_RESOLVE|" in sql:
+        if access == "no_resolve" or tables == 0:
+            sim.out("SOE_RESOLVE|TABLE|ORA-00942: table or view does not exist")
+        elif access == "no_package":
+            sim.out("SOE_RESOLVE|PACKAGE|ORA-06564: object ORDERENTRY does not exist")
+        else:
+            sim.out("SOE_RESOLVE|OK|")
     return 0
 
 

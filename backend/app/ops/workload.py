@@ -16,13 +16,15 @@ from typing import Any
 
 from ..charbench_stats import RunStats, strip_ansi
 from ..cmdbuild import charbench_argv, display
-from ..naming import login_user, schema_user
+from ..naming import schema_user
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
 from ..logscan import ERR_REGEX, FIRST_MAX, scan_file
 from ..redact import MASK
 from .base import Operation, PlanError, SysPasswordMissing
-from .check_conn import CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, log_warnings, run_checks
+from ..sqlbuild import run_as_setup_sql
+from .check_conn import (CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, log_warnings,
+                         login_for, run_as_for, run_checks)
 from .inventory import InventoryError, query_preflight
 
 HEARTBEAT_LOG_S = 60
@@ -53,9 +55,9 @@ class Workload(Operation):
               "skip_unreachable": "boolean", "users": "positive_int", "runtime": "runtime",
               "charbench_path": "abs_path", "config_xml": "abs_path", "disable_txns": "disable_txns",
               "start_delay": "start_delay"}
-    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix"}
+    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "run_as_user": "oracle_user"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "workload_first", "last": "workload_last",
-                        "schema_prefix": "schema_prefix",
+                        "schema_prefix": "schema_prefix", "run_as_user": "workload_user",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
                         "check_timeout": "check_timeout", "check_parallel": "check_parallel",
                         "skip_unreachable": "skip_unreachable", "users": "users", "runtime": "runtime",
@@ -72,7 +74,7 @@ class Workload(Operation):
         p = self.params
         return charbench_argv(p["charbench_path"], connect_for(p, pdb), password, p["config_xml"], p["users"],
                               p["disable_txns"], p["runtime"], str(run_dir / f"{pdb}-results.xml"),
-                              login_user(p.get("schema_prefix", "")))
+                              login_for(p))
 
     def tool_problems(self) -> list[str]:
         p = self.params
@@ -112,6 +114,8 @@ class Workload(Operation):
             text += f"   # app: only the {len(p['pdbs'])} selected PDBs"
         if p.get("schema_prefix"):
             text += f"   # app: schema {schema_user(p['schema_prefix'])} (the script always uses SOE)"
+        if run_as_for(p):
+            text += f"   # app: logs in as {run_as_for(p)} (the script always logs in as the schema owner)"
         return text
 
     async def plan(self) -> dict[str, Any]:
@@ -140,6 +144,10 @@ class Workload(Operation):
             "runtime_s": run_s, "launch_s": round(self.params["start_delay"] * max(0, est["processes"] - 1), 1),
             "example_connect": connect_for(self.params, pdbs[0]),
             "schema_user": schema_user(self.params.get("schema_prefix", "")),
+            "login_user": login_for(self.params).upper(),
+            "run_as_user": run_as_for(self.params) or None,
+            "run_as_sql": (run_as_setup_sql(run_as_for(self.params), schema_user(self.params.get("schema_prefix", "")))
+                           if run_as_for(self.params) else None),
             "command_preview": display(self.argv(Path(self.params["log_dir"]) / "run-<id>", pdbs[0], MASK)),
             "equivalent_command": self.equivalent_command(),
         }
@@ -156,6 +164,9 @@ class Workload(Operation):
 
         # ---- phase 1: connection check
         ctx.update_run(phase="check")
+        if run_as_for(p):
+            ctx.log(f"logging in as {run_as_for(p)} to run the workload on schema "
+                    f"{schema_user(p.get('schema_prefix', ''))}")
         ctx.log(f"checking SOE connections to {len(pdbs)} PDBs ({pdbs[0]} .. {pdbs[-1]}), "
                 f"{p['check_parallel']} at a time, timeout {p['check_timeout']}s")
         t0 = time.monotonic()

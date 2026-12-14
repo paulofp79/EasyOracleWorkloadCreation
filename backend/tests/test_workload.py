@@ -1,7 +1,8 @@
 """Workload end-to-end against the simulated CDB (PDBPP_001..040).
 
 Scenarios: 003 ORA-12514, 007 hang, 011 wrong container, 013 no schema at check time;
-019 prints ORA-00942 during the workload; 023 exits 1.
+019 prints ORA-00942 during the workload; 023 exits 1; rampup_error (043 in scenario.json) has one ORA-01403 (PL/SQL) while the users
+log on, as Swingbench 2.7 prints it.
 """
 import json
 import time
@@ -56,11 +57,14 @@ def test_workload_runs_all_and_scans_logs(sim_settings):
     status, head = tsv(rd / "status.tsv")
     assert head == "pdb\texit_code\tseconds" and {s[1] for s in status} == {"0"}
     summ, head = tsv(rd / "summary.tsv")
-    assert head == "pdb\texit_code\terror_lines\tfirst_error"
+    assert head == "pdb\texit_code\terror_lines\tfailed_txns\tstartup_only\tfirst_error\terror_note"
     errs = {row[0]: row for row in summ}
-    assert int(errs["PDBPP_019"][2]) > 0 and errs["PDBPP_019"][3].startswith("java.sql.SQLException: ORA-00942")
-    assert errs["PDBPP_014"][2] == "0"
+    assert int(errs["PDBPP_019"][2]) > 0 and errs["PDBPP_019"][5].startswith("java.sql.SQLException: ORA-00942")
+    assert int(errs["PDBPP_019"][3]) == int(errs["PDBPP_019"][2])     # one printed line per failed transaction
+    assert errs["PDBPP_014"][2:5] == ["0", "0", "no"]
     assert it["PDBPP_019"]["state"] == "ok" and it["PDBPP_019"]["error_count"] > 0     # informational only
+    assert it["PDBPP_019"]["failed_txns"] == it["PDBPP_019"]["error_count"]
+    assert it["PDBPP_014"]["failed_txns"] == 0 and it["PDBPP_014"]["error_note"] is None
     assert r["summary"]["with_errors"] == 1 and r["summary"]["error_pdbs"][0]["pdb"] == "PDBPP_019"
     assert (rd / "PDBPP_014-results.xml").read_text().startswith("<?xml")
     assert (rd / "connections.tsv").is_file()
@@ -175,3 +179,32 @@ def test_plan_heavy_load_and_tools(client, tmp_path):
                                          "secrets": {"soe_password": PW}}).json()["run_id"]
     r = wait(client, rid)
     assert r["status"] == "blocked" and r["message"].startswith(f"Not executable: {missing}")
+
+
+def test_startup_error_is_counted_once_and_traced_to_the_plsql_statement(sim_settings):
+    fast(sim_settings, PDBPP_016={"workload": "rampup_error"})
+    with TestClient(create_app(sim_settings)) as c:
+        r = run(c, {"first": 15, "last": 16, "users": 8})
+        it = items(c, r["id"])
+        log = c.get(f"/api/runs/{r['id']}/items/PDBPP_016/log?file=2").json()
+    assert r["status"] == "ok", r["message"]
+    one = it["PDBPP_016"]
+    # Four matching lines (exception + three ORA-06512), but one failed transaction.
+    assert one["error_count"] == 4 and one["failed_txns"] == 1
+    assert one["first_error"] == "java.sql.SQLException: ORA-01403: no data found"
+    note = one["error_note"]
+    assert note.startswith("1 failed transaction of ") and "all while the users were logging on" in note
+    assert ("ORA-01403 at SOE.ORDERENTRY line 534 (getcustomerdetails) (called from line 441 (neworder)): "
+            "SELECT cust_first_name, cust_last_name INTO v_fname, v_lname FROM customers WHERE "
+            "customer_id = p_customer_id;") in note
+    e = r["summary"]["error_pdbs"][0]
+    assert e["pdb"] == "PDBPP_016" and e["failed"] == 1 and e["startup_only"] is True
+    assert e["where"] == "ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)"
+    assert e["statement"].startswith("SELECT cust_first_name") and e["statement"].endswith(";")
+    assert r["summary"]["failed_txns"] == 1 and r["summary"]["startup_only"] == 1
+    assert it["PDBPP_015"]["failed_txns"] == 0 and it["PDBPP_015"]["error_note"] is None
+    rd = Path(r["run_dir"])
+    assert "SRC|534|" in (rd / "error-source" / "PDBPP_016.log").read_text()
+    assert not (rd / "error-source" / "PDBPP_015.log").exists()
+    assert PW not in (rd / "error-source" / "PDBPP_016.log").read_text()
+    assert log["files"][2]["label"] == "failing PL/SQL source" and any("SRC|534|" in x for x in log["lines"])

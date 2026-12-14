@@ -32,6 +32,7 @@ DEFAULT_NAMES = ["NCR", "UCD", "BP", "OP", "PO", "BO", "SQ", "WQ", "WA"]
 TXN_LABELS = {"NCR": "New customer", "UCD": "Update customer", "BP": "Browse products", "OP": "Order products",
               "PO": "Process orders", "BO": "Browse orders", "SQ": "Sales query", "WQ": "Warehouse query",
               "WA": "Warehouse activity"}
+STARTUP_GRACE = 2     # rows after all users are logged on that still count as start-up
 HOLD_S = 3          # a PDB's last sample still counts this many seconds later
 LAG_S = 2           # live: seconds not totalled yet, so lines that arrive a little late are in
 MAX_NAMES = 16
@@ -127,6 +128,28 @@ class PdbSeries:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             return cls.from_lines(fh, start)
 
+    @property
+    def errors_total(self) -> int:
+        """Failed transactions: the Errors column is per interval, so they add up."""
+        return sum(s.errors for s in self.samples)
+
+    @property
+    def transactions_total(self) -> int:
+        return sum(s.tps for s in self.samples)
+
+    def errors_at_startup_only(self) -> bool:
+        """True when every failed transaction was counted while the users were logging on.
+
+        charbench counts an error in the row after it printed it, so the rows up to STARTUP_GRACE
+        after the first one with all users logged on still belong to the start-up."""
+        if not self.errors_total:
+            return False
+        full = next((i for i, s in enumerate(self.samples) if s.users >= s.users_max > 0), None)
+        if full is None:
+            return False
+        last_err = max(i for i, s in enumerate(self.samples) if s.errors)
+        return last_err <= full + STARTUP_GRACE and len(self.samples) > full + STARTUP_GRACE
+
     def view(self, after: int | None = None) -> dict[str, Any]:
         rows = [[s.t, s.tps, s.tpm, s.errors, s.users, *s.resp] for s in self.samples
                 if after is None or s.t > after]
@@ -149,8 +172,8 @@ class RunStats:
             ps = self.pdbs[pdb] = PdbSeries()
         return ps
 
-    def feed(self, pdb: str, line: str, ref: float | None = None) -> None:
-        self.series(pdb).feed(line, time.time() if ref is None else ref)
+    def feed(self, pdb: str, line: str, ref: float | None = None) -> Sample | None:
+        return self.series(pdb).feed(line, time.time() if ref is None else ref)
 
     @property
     def names(self) -> list[str]:

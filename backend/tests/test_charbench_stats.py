@@ -137,3 +137,63 @@ def test_ui_index_is_revalidated_and_hashed_assets_are_cached(sim_settings):
         asset = next(p for p in index.text.split('"') if p.startswith("/assets/") and p.endswith(".js"))
         r = c.get(asset)
         assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
+
+
+# The user's PDBPP_250 log (Swingbench 2.7): one New Order failed while the 8 users were logging on.
+NO_DATA = f"""{E}[33;1mTime      Users       TPM      TPS     Errors   NCR    UCD    BP     OP     PO     BO     SQ     WQ     WA
+{E}[m{E}[33m13:45:36  {E}[m[0/8]       0        0       0        0      0      0      0      0      0      0      0      0
+{E}[31mThe following error has occcured. Further occurences will be supressed but the error count will be incremented and recorded in the results file {E}[m
+{E}[31;1mjava.sql.SQLException: ORA-01403: no data found
+ORA-06512: at "SOE.ORDERENTRY", line 534
+ORA-06512: at "SOE.ORDERENTRY", line 441
+ORA-06512: at line 1
+{E}[m
+{E}[33m13:45:37  {E}[m[8/8]       130      130     1        43     11     18     56     26     52     0      0      0
+{E}[33m13:45:38  {E}[m[8/8]       808      678     0        9      1      4      27     7      7      0      0      0
+{E}[33m13:45:39  {E}[m[8/8]       1651     843     0        7      1      3      24     5      7      0      0      0
+{E}[33m13:45:40  {E}[m[8/8]       2480     829     0        7      1      3      24     5      7      0      0      0
+""".splitlines()
+
+
+def test_one_printed_error_is_one_failed_transaction_at_startup():
+    from app.logscan import PlsqlFrame
+    res = scan_text(NO_DATA)
+    assert res.error_lines == 4                      # what the tile used to call "4 error line(s)"
+    assert res.first_error == "java.sql.SQLException: ORA-01403: no data found"
+    assert res.stack == [PlsqlFrame("SOE", "ORDERENTRY", 534), PlsqlFrame("SOE", "ORDERENTRY", 441)]
+    assert res.where() == "ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)"
+    assert res.where({534: "f1", 441: "neworder"}) == \
+        "ORA-01403 at SOE.ORDERENTRY line 534 (f1) (called from line 441 (neworder))"
+    ps = cbs.PdbSeries.from_lines(NO_DATA, time.mktime((2026, 12, 14, 13, 45, 0, 0, 0, -1)))
+    assert ps.errors_total == 1 and ps.transactions_total == 130 + 678 + 843 + 829
+    assert ps.errors_at_startup_only()
+
+
+def test_errors_after_startup_are_not_startup_only():
+    rows = ["10:00:00  [0/4]  0  0  0", "10:00:01  [4/4]  60  60  1", "10:00:02  [4/4]  120  60  0",
+            "10:00:03  [4/4]  180  60  0", "10:00:04  [4/4]  240  60  2", "10:00:05  [4/4]  300  60  0"]
+    ps = cbs.PdbSeries.from_lines(rows, time.mktime((2026, 12, 14, 10, 0, 0, 0, 0, -1)))
+    assert ps.errors_total == 3 and not ps.errors_at_startup_only()
+    early = cbs.PdbSeries.from_lines(rows[:3], time.mktime((2026, 12, 14, 10, 0, 0, 0, 0, -1)))
+    assert not early.errors_at_startup_only()        # too short to say the errors stopped
+    assert not cbs.PdbSeries().errors_at_startup_only()
+
+
+def test_plsql_source_lookup_sql_and_parsing():
+    from app.parsing import parse_plsql_source
+    from app.sqlbuild import plsql_source_sql
+    sql = plsql_source_sql("pw", "//scan:1521/pdbpp_250", "soe", "SOE", "ORDERENTRY", 534, [441])
+    assert "owner = 'SOE' AND name = 'ORDERENTRY' AND type = 'PACKAGE BODY'" in sql
+    assert "line BETWEEN 534 AND 538" in sql and "'SRCFN|441|'" in sql and "'SRCFN|534|'" in sql
+    out = "\n".join(["SRC|534|      SELECT a, b INTO x, y  -- comment",
+                     "SRC|535|      FROM   customers",
+                     "SRC|536|      WHERE  customer_id = p_customer_id;",
+                     "SRC|537|      RETURN x;",
+                     "SRCFN|534|  FUNCTION getCustomerDetails(p_customer_id IN NUMBER) RETURN VARCHAR2 IS",
+                     "SRCFN|441|  function neworder(p_customer_id INTEGER, min_sleep INTEGER) RETURN VARCHAR IS"])
+    r = parse_plsql_source(out, 0, False, 30)
+    assert r.ok and r.statement == "SELECT a, b INTO x, y FROM customers WHERE customer_id = p_customer_id;"
+    assert r.functions == {534: "getcustomerdetails", 441: "neworder"}
+    bad = parse_plsql_source("SRC_ERR|ORA-00942: table or view does not exist", 0, False, 30)
+    assert not bad.ok and bad.error.startswith("ORA-00942")
+    assert parse_plsql_source("", None, True, 30).error == "timed out after 30s"

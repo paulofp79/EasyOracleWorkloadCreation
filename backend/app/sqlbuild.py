@@ -12,6 +12,10 @@ SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
 SOE_IDS_TOKEN = "SOE_IDS|"
 SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
+SRC_TOKEN = "SRC|"
+SRC_FN_TOKEN = "SRCFN|"
+SRC_ERR_TOKEN = "SRC_ERR|"
+SRC_LINES_AFTER = 4
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
 _HEADER = """WHENEVER OSERROR EXIT FAILURE
@@ -138,6 +142,45 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_TOKEN}' || src || '|' || lo || '|' || hi || '|' || found);
 EXCEPTION WHEN OTHERS THEN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
+EXIT
+"""
+
+
+def plsql_source_sql(soe_password: str, connect: str, user: str, owner: str, name: str,
+                     raised_at: int, callers: list[int]) -> str:
+    """The statement of a PL/SQL package body that raised an error, and the subprogram of each frame.
+
+    owner/name come from an ORA-06512 line of a charbench log and must match [A-Z0-9_$#]+ (the caller
+    checks; logscan.STACK_LINE only accepts those characters). Prints SRC|line|text for the lines from
+    raised_at on, and SRCFN|line|text with the nearest FUNCTION/PROCEDURE header at or above each line.
+    Never raises: errors come back on a SRC_ERR| line."""
+    lines = [raised_at, *callers]
+    fn_rows = "\n".join(
+        f"""  SELECT MAX(line) INTO fl FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+    AND line <= {ln} AND REGEXP_LIKE(text, '^\\s*(FUNCTION|PROCEDURE)\\s', 'i');
+  IF fl IS NOT NULL THEN
+    SELECT text INTO t FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY' AND line = fl;
+    DBMS_OUTPUT.PUT_LINE('{SRC_FN_TOKEN}{ln}|' || REPLACE(REPLACE(t, CHR(10)), CHR(13)));
+  END IF;""" for ln in lines)
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 1000 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+DECLARE
+  fl NUMBER;
+  t  VARCHAR2(4000);
+BEGIN
+  FOR r IN (SELECT line, text FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+            AND line BETWEEN {raised_at} AND {raised_at + SRC_LINES_AFTER} ORDER BY line) LOOP
+    DBMS_OUTPUT.PUT_LINE('{SRC_TOKEN}' || r.line || '|' || REPLACE(REPLACE(r.text, CHR(10)), CHR(13)));
+  END LOOP;
+{fn_rows}
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SRC_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
 END;
 /
 EXIT

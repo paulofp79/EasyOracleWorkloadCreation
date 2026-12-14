@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .sqlbuild import PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN
+from .sqlbuild import (PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN,
+                       SRC_ERR_TOKEN, SRC_FN_TOKEN, SRC_TOKEN)
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
 TIMEOUT_CODES = (124, 137)          # GNU timeout / SIGKILL, as the script checks
@@ -101,6 +102,50 @@ def parse_soe_ids(output: str, exit_code: int | None, timed_out: bool, timeout_s
     if timed_out or exit_code in TIMEOUT_CODES:
         return IdsResult(False, error=f"timed out after {timeout_s}s")
     return IdsResult(False, error=first_error(output) or f"no output from sqlplus (exit code {exit_code})")
+
+
+STATEMENT_MAX = 200
+FN_HEADER = re.compile(r"^\s*(FUNCTION|PROCEDURE)\s+([A-Za-z0-9_$#\"]+)", re.I)
+
+
+@dataclass
+class SourceResult:
+    """The PL/SQL statement that raised a workload error (see sqlbuild.plsql_source_sql)."""
+    ok: bool
+    statement: str = ""                                          # from the raising line to its ';'
+    functions: dict[int, str] = field(default_factory=dict)     # frame line -> subprogram name
+    error: str = ""
+
+
+def parse_plsql_source(output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> SourceResult:
+    src: list[tuple[int, str]] = []
+    fns: dict[int, str] = {}
+    for ln in output.splitlines():
+        if ln.startswith(SRC_ERR_TOKEN):
+            return SourceResult(False, error=_clean(ln[len(SRC_ERR_TOKEN):].strip() or "unknown error"))
+        for token in (SRC_FN_TOKEN, SRC_TOKEN):      # SRCFN| first: SRC| is its prefix
+            if ln.startswith(token):
+                num, _, text = ln[len(token):].partition("|")
+                if num.strip().isdigit():
+                    if token == SRC_FN_TOKEN:
+                        m = FN_HEADER.match(text)
+                        if m:
+                            fns[int(num)] = m[2].strip('"').lower()
+                    else:
+                        src.append((int(num), text))
+                break
+    if src or fns:
+        parts = []
+        for _, text in sorted(src):
+            code = text.split("--", 1)[0].strip()
+            if code:
+                parts.append(code)
+            if ";" in code:
+                break
+        return SourceResult(True, " ".join(" ".join(parts).split())[:STATEMENT_MAX], fns)
+    if timed_out or exit_code in TIMEOUT_CODES:
+        return SourceResult(False, error=f"timed out after {timeout_s}s")
+    return SourceResult(False, error=_clean(first_error(output) or "package source not found (no SRC| lines)"))
 
 
 @dataclass

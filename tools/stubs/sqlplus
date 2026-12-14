@@ -229,6 +229,19 @@ def run_nolog(sql):
                 "SP2-0640: Not connected")
         return 0
     sim.delay("check_ok")
+    if "'SRC|'" in sql:
+        # Source of the PL/SQL statement that raised a workload error (simulated package text).
+        if m.group(1).upper() not in sim.schemas(p):
+            sim.out("SRC_ERR|ORA-00942: table or view does not exist")
+            return 0
+        first = int(re.search(r"line BETWEEN (\d+)", sql).group(1))
+        sim.out("SRC|%d|      SELECT cust_first_name, cust_last_name INTO v_fname, v_lname" % first,
+                "SRC|%d|      FROM customers WHERE customer_id = p_customer_id;  -- simulated" % (first + 1),
+                "SRC|%d|      RETURN v_fname;" % (first + 2))
+        for ln in re.findall(r"'SRCFN\|(\d+)\|'", sql):
+            name = "getCustomerDetails" if int(ln) == first else "neworder"
+            sim.out("SRCFN|%s|  FUNCTION %s(p_customer_id INTEGER) RETURN VARCHAR IS" % (ln, name))
+        return 0
     if "'SOE_IDS|'" in sql:
         # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.
         if m.group(1).upper() not in sim.schemas(p) or scen == "no_schema":

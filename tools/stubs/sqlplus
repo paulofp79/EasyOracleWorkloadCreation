@@ -241,6 +241,32 @@ def run_nolog(sql):
     else:
         owner = sim.SCENARIO.get("app_users", {}).get(user, "SOE").upper()
     access = sim.pdb_scenario(pdb, "run_as") if owner != user else None
+    if "'SRC|'" in sql:
+        # Source around the PL/SQL frames of a workload error. Simulated package text laid out like
+        # Swingbench 2.7's SOE.ORDERENTRY: newOrder's INSERT at 441, its handler re-raises at 534.
+        srcm = re.search(r"all_source WHERE owner = '(\w+)'", sql)
+        if not srcm or srcm.group(1).upper() not in sim.schemas(p):
+            sim.out("SRC_ERR|ORA-00942: table or view does not exist")
+            return 0
+        if sim.pdb_scenario(pdb, "source") == "wrapped":
+            sim.out("SRCINFO|12|Y")          # Swingbench installed the package body obfuscated
+            return 0
+        body = {402: "  FUNCTION newOrder(p_customer_id INTEGER, min_sleep INTEGER, max_sleep INTEGER) RETURN VARCHAR IS",
+                441: "   INSERT INTO orders", 442: "     (", 443: "       order_id,", 444: "       order_date,",
+                445: "       customer_id", 446: "     )", 447: "     VALUES", 448: "     (",
+                449: "       orders_seq.nextval,", 450: "       systimestamp,", 451: "       cust_id  -- simulated",
+                452: "     )", 453: "     RETURNING order_id INTO orderId;",
+                532: "   exception when others then", 533: "     dbms_application_info.set_module(null,null);",
+                534: "     raise;", 535: "  end newOrder;"}
+        sim.out("SRCINFO|1070|N")
+        wanted = set()
+        for a, b in re.findall(r"line BETWEEN (\d+) AND (\d+)", sql):
+            wanted.update(range(int(a), int(b) + 1))
+        for ln in sorted(wanted & set(body)):
+            sim.out("SRC|%d|%s" % (ln, body[ln]))
+        for ln in re.findall(r"'SRCFN\|(\d+)\|'", sql):
+            sim.out("SRCFN|%s|%s" % (ln, body[402]))
+        return 0
     if "'SOE_IDS|'" in sql:
         # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.
         if owner not in sim.schemas(p) or scen == "no_schema" or access in ("no_grants", "no_resolve"):

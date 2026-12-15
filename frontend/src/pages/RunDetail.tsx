@@ -80,6 +80,8 @@ function Drawer({ runId, runType, item, live, onClose }: {
     ["Instance", item.instance ?? "—"],
     ["Detail", item.detail ?? "—"],
     ["Exit code", item.exit_code ?? "—"],
+    ...(item.failed_txns != null ? [["Failed transactions", <span className={item.failed_txns ? "text-fail" : undefined}>{item.failed_txns}</span>] as [string, React.ReactNode]] : []),
+    ...(item.error_note ? [["Errors", <span className="mono small">{item.error_note}</span>] as [string, React.ReactNode]] : []),
     ["Error lines", item.error_count != null ? `${item.error_count}${item.first_error ? ` — ${item.first_error}` : ""}` : "—"],
     ["PID / PGID", item.pid ? `${item.pid} / ${item.pgid}` : "—"],
     ["Started", fmtTime(item.started_at)],
@@ -243,7 +245,7 @@ export default function RunDetail() {
       ) : (
         <table className="grid-table dense">
           <thead>
-            <tr><th>PDB</th><th>State</th><th>Instance</th><th>Detail</th><th>Exit</th><th>Errors</th><th>Duration</th></tr>
+            <tr><th>PDB</th><th>State</th><th>Instance</th><th>Detail</th><th>Exit</th><th>Failed txns</th><th>Error lines</th><th>Duration</th></tr>
           </thead>
           <tbody>
             {shown.map((it) => (
@@ -254,6 +256,7 @@ export default function RunDetail() {
                 <td className="mono small">{it.detail ?? (it.check_status === "OK" ? "" : it.check_detail) ?? ""}
                   {it.check_warning && <div className="text-warn">! {it.check_warning}</div>}</td>
                 <td className="mono">{it.exit_code ?? ""}</td>
+                <td className={`mono${it.failed_txns ? " text-fail" : ""}`} title={it.error_note ?? undefined}>{it.failed_txns ?? ""}</td>
                 <td className={`mono${it.error_count ? " text-fail" : ""}`} title={it.first_error ?? undefined}>{it.error_count ?? ""}</td>
                 <td className="mono">{it.started_at ? fmtDuration(secondsBetween(it.started_at, it.ended_at)) : ""}</td>
               </tr>
@@ -304,16 +307,21 @@ export default function RunDetail() {
 
       {!live && run.summary && run.summary.error_pdbs?.length > 0 && (
         <section className="card" style={{ marginTop: "1rem" }}>
-          <h2>Error text in charbench logs ({run.summary.with_errors} PDB(s))</h2>
-          <p className="muted small">Informational: exit code 0 does not prove the database returned no errors.</p>
+          <h2>Errors in charbench logs ({run.summary.with_errors} PDB(s){run.summary.failed_txns != null ? `, ${run.summary.failed_txns} failed transaction(s)` : ""})</h2>
+          <p className="muted small">Informational: exit code 0 does not prove the database returned no errors.
+            charbench prints only the first error in full and counts the rest in its Errors column.
+            {run.summary.startup_only ? ` On ${run.summary.startup_only} PDB(s) every failure happened while the users were logging on.` : ""}</p>
           <table className="grid-table dense">
-            <thead><tr><th>PDB</th><th>Lines</th><th>First error line</th></tr></thead>
+            <thead><tr><th>PDB</th><th>Failed txns</th><th>When</th><th>First error</th><th>Failing statement</th></tr></thead>
             <tbody>
-              {run.summary.error_pdbs.map((e: { pdb: string; lines: number; first: string }) => (
+              {run.summary.error_pdbs.map((e: { pdb: string; lines: number; first: string; failed?: number | null; transactions?: number;
+                startup_only?: boolean; where?: string; statement?: string | null }) => (
                 <tr key={e.pdb}>
-                  <td><button className="linkbtn mono" onClick={() => setSelected(e.pdb)}>{e.pdb}</button></td>
-                  <td className="mono">{e.lines}</td>
-                  <td className="mono small">{e.first}</td>
+                  <td style={{ whiteSpace: "nowrap" }}><button className="linkbtn mono" onClick={() => setSelected(e.pdb)}>{e.pdb}</button></td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>{e.failed != null ? `${e.failed}${e.transactions ? ` of ${e.transactions}` : ""}` : `${e.lines} line(s)`}</td>
+                  <td className="small">{e.startup_only ? "users logging on" : e.failed ? "during the run" : ""}</td>
+                  <td className="mono small">{e.first}{e.where ? <div className="muted">{e.where}</div> : null}</td>
+                  <td className="mono small">{e.statement ?? ""}</td>
                 </tr>
               ))}
             </tbody>

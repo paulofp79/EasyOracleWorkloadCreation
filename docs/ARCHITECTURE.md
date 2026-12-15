@@ -97,7 +97,10 @@ Large text (logs, SQL*Plus output, results XML) stays on disk in the run dir: `<
    a crash leaves them, and the next start marks the run interrupted (Kill leftovers: M5).
 10. Workload exit codes in `status.tsv` use bash's `128+signal` form (143 after Stop all), like the
     script. Error text is counted live from each charbench's output (tiles flag it while running) and
-    recounted from the log file at the end, which is what `summary.tsv` reports.
+    recounted from the log file at the end, which is what `summary.tsv` reports. Failed transactions
+    are the sum of charbench's per-second Errors column (`failed_txns`). For a PL/SQL error, phase 3
+    reads the raising statement from `ALL_SOURCE` as the schema user (first 5 PDBs, `error-source/`)
+    and stores it with the count in `error_note`.
 
 ## 7. Simulation mode
 

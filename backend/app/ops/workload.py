@@ -3,7 +3,9 @@
 Phase 1  connection check of every PDB (abort on any failure, or skip unreachable PDBs).
 Phase 2  launch every charbench before waiting for any (optional start delay between launches),
          each in its own session/process group; report each workload as it ends.
-Phase 3  scan every charbench log for error text (exit code 0 does not prove there were none).
+Phase 3  scan every charbench log for error text (exit code 0 does not prove there were none), count
+         the failed transactions (Errors column) and, for a PL/SQL error, read the statement that
+         raised it from the package source.
 """
 from __future__ import annotations
 
@@ -14,23 +16,29 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..charbench_stats import RunStats, strip_ansi
+from ..charbench_stats import RunStats
 from ..cmdbuild import charbench_argv, display
 from ..naming import schema_user
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
-from ..logscan import ERR_REGEX, FIRST_MAX, scan_file
+from ..logscan import ScanResult, LogScanner, scan_file
+from ..parsing import SourceResult, parse_plsql_source
 from ..redact import MASK
+from ..sqlbuild import plsql_source_sql, run_as_setup_sql
 from .base import Operation, PlanError, SysPasswordMissing
-from ..sqlbuild import run_as_setup_sql
-from .check_conn import (CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, check_summary, connect_for, log_warnings,
-                         login_for, run_as_for, run_checks)
+from .check_conn import (CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, NOLOG, TIMEOUT_GRACE, check_summary, connect_for,
+                         log_warnings, login_for, run_as_for, run_checks)
 from .inventory import InventoryError, query_preflight
 
 HEARTBEAT_LOG_S = 60
 SHOW = 20
 HEAVY_SESSIONS = 1000
 HEAVY_PDBS_NO_DELAY = 100
+SOURCE_DIR = "error-source"
+SOURCE_MAX_PDBS = 5        # PDBs whose failing PL/SQL statement is looked up after the run
+SOURCE_MIN_TIMEOUT = 30
+NOTE_MAX = 400
+NOTE_STATEMENT = 160    # the full statement is in the summary (error_pdbs[].statement)
 
 
 def runtime_seconds(rt: str) -> int:
@@ -47,6 +55,40 @@ def fmt_time(s: float) -> str:
 def exit_status(rc: int | None) -> int | None:
     """Python reports a signal as -N; bash `wait` (and the script's status.tsv) shows 128+N."""
     return 128 - rc if rc is not None and rc < 0 else rc
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def where_of(scan: ScanResult, src: SourceResult | None) -> str:
+    if src is not None and src.ok:
+        return scan.where(src.functions, src.raised_at, src.reraised)
+    return scan.where()
+
+
+def error_note(failed: int | None, total: int, startup_only: bool, scan: ScanResult,
+               src: SourceResult | None = None) -> str | None:
+    """One line on a PDB's errors: how many transactions failed, when, and where the first one did."""
+    if not failed and not scan.error_lines:
+        return None
+    parts = []
+    if failed is not None and (failed or total):
+        text = plural(failed, "failed transaction")
+        if total:
+            text += f" of {total:,}"
+        if startup_only:
+            text += ", all while the users were logging on"
+        parts.append(text)
+    where = where_of(scan, src)
+    if where:
+        if src is not None and src.ok and src.statement:
+            stmt = src.statement
+            where += ": " + (stmt if len(stmt) <= NOTE_STATEMENT else stmt[:NOTE_STATEMENT - 1] + "…")
+        parts.append(where)
+    elif scan.first_error:
+        parts.append(scan.first_error)
+    return "; ".join(parts)[:NOTE_MAX] or None
 
 
 class Workload(Operation):
@@ -204,9 +246,12 @@ class Workload(Operation):
         stats = ctx.stats = RunStats()              # live throughput charts (GET /api/runs/{id}/stats)
         launched = time.monotonic()
 
+        scanners: dict[str, LogScanner] = {}
+
         async def run_one(pdb: str, started: asyncio.Event) -> None:
             t_start = time.monotonic()
-            errors = {"n": 0, "first": ""}
+            scanner = scanners[pdb] = LogScanner()
+            failed = {"n": 0}
 
             def on_start(res) -> None:
                 nonlocal t_start
@@ -218,12 +263,19 @@ class Workload(Operation):
                 started.set()
 
             def on_line(line: str) -> None:            # live error flag and chart samples
-                stats.feed(pdb, line)
-                if ERR_REGEX.search(line):
-                    errors["n"] += 1
-                    if not errors["first"]:
-                        errors["first"] = strip_ansi(line).replace("\t", " ")[:FIRST_MAX]
-                    ctx.set_item(pdb, error_count=errors["n"], first_error=errors["first"])
+                sample = stats.feed(pdb, line)
+                if sample is not None:
+                    if sample.errors:
+                        failed["n"] += sample.errors
+                        ctx.set_item(pdb, failed_txns=failed["n"],
+                                     error_note=error_note(failed["n"], 0, False, scanner.result()))
+                    return
+                before = scanner.count
+                scanner.feed(line)
+                if scanner.count != before:
+                    res = scanner.result()
+                    ctx.set_item(pdb, error_count=res.error_lines, first_error=res.first_error or None,
+                                 error_note=error_note(failed["n"] or None, 0, False, res))
 
             try:
                 r = await ctx.runner.run(self.argv(ctx.run_dir, pdb, password), cwd=bin_dir,
@@ -283,34 +335,99 @@ class Workload(Operation):
 
         # ---- phase 3: summary with the log scan
         ctx.update_run(phase="summary")
-        lines = ["pdb\texit_code\terror_lines\tfirst_error"]
+        lines = ["pdb\texit_code\terror_lines\tfailed_txns\tstartup_only\tfirst_error\terror_note"]
         with_errors = []
+        scans: dict[str, tuple[ScanResult, int | None, int, bool]] = {}
         for pdb, rc, _ in status_rows:
             res = scan_file(ctx.run_dir / f"{pdb}-charbench.log")
-            ctx.set_item(pdb, error_count=res.error_lines, first_error=res.first_error or None)
-            lines.append(f"{pdb}\t{rc}\t{res.error_lines}\t{res.first_error}")
-            if res.error_lines:
-                with_errors.append({"pdb": pdb, "lines": res.error_lines, "first": res.first_error})
+            series = stats.pdbs.get(pdb)
+            has_table = series is not None and bool(series.samples)
+            failed_n = series.errors_total if has_table else None
+            total = series.transactions_total if has_table else 0
+            startup = series.errors_at_startup_only() if has_table else False
+            scans[pdb] = (res, failed_n, total, startup)
+        sources = await self.resolve_sources(ctx, scans, password)
+        for pdb, rc, _ in status_rows:
+            res, failed_n, total, startup = scans[pdb]
+            note = error_note(failed_n, total, startup, res, sources.get(pdb))
+            ctx.set_item(pdb, error_count=res.error_lines, first_error=res.first_error or None,
+                         failed_txns=failed_n, error_note=note)
+            lines.append(f"{pdb}\t{rc}\t{res.error_lines}\t{'' if failed_n is None else failed_n}\t"
+                         f"{'yes' if startup else 'no'}\t{res.first_error}\t{note or ''}")
+            if res.error_lines or failed_n:
+                src = sources.get(pdb)
+                with_errors.append({"pdb": pdb, "lines": res.error_lines, "first": res.first_error,
+                                    "failed": failed_n, "transactions": total, "startup_only": startup,
+                                    "where": where_of(res, src), "note": note,
+                                    "statement": src.statement if src is not None and src.ok else None})
+                ctx.log(f"{pdb}: {note}")
         ctx.write_artifact("summary.tsv", "\n".join(lines) + "\n")
         failed = [r for r in status_rows if r[1] != 0]
         summary.update({
             "started": len(status_rows), "ok": len(status_rows) - len(failed), "failed": len(failed),
             "skipped": len(bad), "with_errors": len(with_errors), "error_pdbs": with_errors[:SHOW],
             "error_more": max(0, len(with_errors) - SHOW),
+            "failed_txns": sum(e["failed"] or 0 for e in with_errors),
+            "startup_only": sum(1 for e in with_errors if e["startup_only"]),
             "failed_pdbs": [{"pdb": x, "detail": ctx.items[x]["detail"]} for x, _, _ in failed][:SHOW],
             "failed_more": max(0, len(failed) - SHOW),
             "users": p["users"], "runtime": p["runtime"],
         })
         ctx.log(f"finished: {summary['ok']} workloads exited normally, {len(failed)} failed")
         if with_errors:
-            ctx.log(f"error text found in the charbench logs of {len(with_errors)} PDB(s)")
+            ctx.log(f"errors in the charbench logs of {len(with_errors)} PDB(s), "
+                    f"{plural(summary['failed_txns'], 'failed transaction')} in all"
+                    + (f"; {summary['startup_only']} of them only while the users were logging on"
+                       if summary["startup_only"] else ""))
         else:
             ctx.log("no error text found in the charbench logs")
         if failed or ctx.cancelled:
             return "failed", summary
         return "ok", summary
 
+    async def resolve_sources(self, ctx, scans: dict[str, tuple[ScanResult, int | None, int, bool]],
+                              password: str) -> dict[str, SourceResult]:
+        """Read the PL/SQL statement that raised the first error, for the first SOURCE_MAX_PDBS PDBs
+        whose error has an ORA-06512 stack. One sqlplus call per PDB as the schema user."""
+        p = self.params
+        todo = [pdb for pdb, (res, _, _, _) in scans.items() if res.stack][:SOURCE_MAX_PDBS]
+        if not todo or ctx.cancelled:
+            return {}
+        src_dir = ctx.run_dir / SOURCE_DIR
+        src_dir.mkdir(mode=0o700, exist_ok=True)
+        timeout = max(p["check_timeout"], SOURCE_MIN_TIMEOUT)
+        user = login_for(p)          # the run-as user (e.g. SOE_APP) when set: the password is its own
+        out: dict[str, SourceResult] = {}
+
+        async def one(pdb: str) -> None:
+            stack = scans[pdb][0].stack
+            top = stack[0]
+            frames = list(dict.fromkeys(f.line for f in stack if (f.owner, f.name) == (top.owner, top.name)))
+            sql = plsql_source_sql(password, connect_for(p, pdb), user, top.owner, top.name, frames)
+            try:
+                r = await ctx.runner.run(NOLOG, stdin_text=sql, log_path=src_dir / f"{pdb}.log",
+                                         timeout=timeout, timeout_grace=TIMEOUT_GRACE)
+            except ToolNotFound as exc:
+                out[pdb] = SourceResult(False, error=str(exc))
+                return
+            if r.cancelled:
+                return
+            out[pdb] = parse_plsql_source(r.output, r.exit_code, r.timed_out, timeout,
+                                          frames=frames, obj=f"{top.owner}.{top.name}", user=user)
+            if not out[pdb].ok:
+                ctx.log(f"{pdb}: could not read the source of {top}: {out[pdb].error}")
+
+        sem = asyncio.Semaphore(max(1, p["check_parallel"]))
+
+        async def limited(pdb: str) -> None:
+            async with sem:
+                await one(pdb)
+
+        await asyncio.gather(*(limited(x) for x in todo))
+        return out
+
     @staticmethod
     def log_files(run_dir: Path, pdb: str) -> list[tuple[str, Path]]:
         return [("charbench", run_dir / f"{pdb}-charbench.log"),
-                ("connection check", run_dir / CONN_DIR / f"{pdb}.log")]
+                ("connection check", run_dir / CONN_DIR / f"{pdb}.log"),
+                ("failing PL/SQL source", run_dir / SOURCE_DIR / f"{pdb}.log")]

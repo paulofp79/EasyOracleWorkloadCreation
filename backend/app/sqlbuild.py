@@ -13,6 +13,11 @@ SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
 SOE_IDS_TOKEN = "SOE_IDS|"
 SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
 SOE_RESOLVE_TOKEN = "SOE_RESOLVE|"
+SRC_TOKEN = "SRC|"
+SRC_FN_TOKEN = "SRCFN|"
+SRC_ERR_TOKEN = "SRC_ERR|"
+SRC_INFO_TOKEN = "SRCINFO|"
+SRC_LINES_AFTER = 40       # a multi-line INSERT ... VALUES fits
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
 _HEADER = """WHENEVER OSERROR EXIT FAILURE
@@ -203,6 +208,54 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_TOKEN}' || src || '|' || lo || '|' || hi || '|' || found);
 EXCEPTION WHEN OTHERS THEN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
+EXIT
+"""
+
+
+def plsql_source_sql(soe_password: str, connect: str, user: str, owner: str, name: str, lines: list[int]) -> str:
+    """Source around each ORA-06512 frame of one PL/SQL package body, and the subprogram of each frame.
+
+    owner/name come from an ORA-06512 line of a charbench log and must match [A-Z0-9_$#]+ (the caller
+    checks; logscan.STACK_LINE only accepts those characters). lines: the frames' line numbers, innermost
+    first. Prints SRCINFO|max line|Y or N first: the size of the package body visible to this user (0:
+    none) and whether it is wrapped (obfuscated, so its line numbers point into encoded text). Then
+    SRC|line|text for SRC_LINES_AFTER lines from each frame on (the first frame is often a bare RAISE
+    in an exception handler; the statement that failed is at a later frame), and SRCFN|line|text with
+    the nearest FUNCTION/PROCEDURE header at or above each frame. Never raises: errors come back on a
+    SRC_ERR| line."""
+    ranges = " OR ".join(f"line BETWEEN {ln} AND {ln + SRC_LINES_AFTER}" for ln in lines)
+    fn_rows = "\n".join(
+        f"""  SELECT MAX(line) INTO fl FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+    AND line <= {ln} AND REGEXP_LIKE(text, '^\\s*(FUNCTION|PROCEDURE)\\s', 'i');
+  IF fl IS NOT NULL THEN
+    SELECT text INTO t FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY' AND line = fl;
+    DBMS_OUTPUT.PUT_LINE('{SRC_FN_TOKEN}{ln}|' || REPLACE(REPLACE(t, CHR(10)), CHR(13)));
+  END IF;""" for ln in lines)
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 1000 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+DECLARE
+  fl NUMBER;
+  t  VARCHAR2(4000);
+  ml NUMBER;
+  w  VARCHAR2(1);
+BEGIN
+  SELECT NVL(MAX(line), 0),
+         NVL(MAX(CASE WHEN line = 1 AND REGEXP_LIKE(text, '^\\s*package\\s+body\\s+\\S+\\s+wrapped', 'i') THEN 'Y' END), 'N')
+  INTO ml, w FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY';
+  DBMS_OUTPUT.PUT_LINE('{SRC_INFO_TOKEN}' || ml || '|' || w);
+  FOR r IN (SELECT line, text FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+            AND ({ranges}) ORDER BY line) LOOP
+    DBMS_OUTPUT.PUT_LINE('{SRC_TOKEN}' || r.line || '|' || REPLACE(REPLACE(r.text, CHR(10)), CHR(13)));
+  END LOOP;
+{fn_rows}
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SRC_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
 END;
 /
 EXIT

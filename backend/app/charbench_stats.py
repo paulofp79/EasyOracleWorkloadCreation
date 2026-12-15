@@ -141,10 +141,13 @@ class PdbSeries:
         """True when every failed transaction was counted while the users were logging on.
 
         charbench counts an error in the row after it printed it, so the rows up to STARTUP_GRACE
-        after the first one with all users logged on still belong to the start-up."""
+        after the first one with all users logged on still belong to the start-up. The target is the
+        largest user count of the run: Swingbench 2.7 prints it on every row ([8/8]), older builds print
+        only the current count, so there it is the highest count the run reached."""
         if not self.errors_total:
             return False
-        full = next((i for i, s in enumerate(self.samples) if s.users >= s.users_max > 0), None)
+        target = max(s.users_max for s in self.samples)
+        full = next((i for i, s in enumerate(self.samples) if s.users >= target > 0), None)
         if full is None:
             return False
         last_err = max(i for i, s in enumerate(self.samples) if s.errors)

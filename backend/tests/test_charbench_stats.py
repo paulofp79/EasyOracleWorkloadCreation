@@ -181,6 +181,20 @@ def test_errors_after_startup_are_not_startup_only():
     assert not cbs.PdbSeries().errors_at_startup_only()
 
 
+def test_startup_with_the_old_plain_user_count():
+    """Older charbench prints only the current user count: the ramp ends at the highest count seen."""
+    ref = time.mktime((2026, 12, 14, 10, 0, 0, 0, 0, -1))
+    ramp = ["10:00:00     2  0  0  0", "10:00:01     4  60  60  0", "10:00:02     6  120  60  0",
+            "10:00:03     8  180  60  1", "10:00:04     8  240  60  0", "10:00:05     8  300  60  0",
+            "10:00:06     8  360  60  0", "10:00:07     8  420  60  0"]
+    ps = cbs.PdbSeries.from_lines(ramp, ref)
+    assert [s.users_max for s in ps.samples] == [2, 4, 6, 8, 8, 8, 8, 8]
+    assert ps.errors_at_startup_only()                     # error while the 8 users were still logging on
+    late = ramp[:3] + ["10:00:03     8  180  60  0", "10:00:04     8  240  60  0", "10:00:05     8  300  60  0",
+                       "10:00:06     8  360  60  1", "10:00:07     8  420  60  0"]
+    assert not cbs.PdbSeries.from_lines(late, ref).errors_at_startup_only()
+
+
 def test_plsql_source_lookup_sql_and_parsing():
     from app.parsing import parse_plsql_source
     from app.sqlbuild import plsql_source_sql

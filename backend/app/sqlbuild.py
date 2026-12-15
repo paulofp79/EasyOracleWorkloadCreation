@@ -15,6 +15,7 @@ SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
 SRC_TOKEN = "SRC|"
 SRC_FN_TOKEN = "SRCFN|"
 SRC_ERR_TOKEN = "SRC_ERR|"
+SRC_INFO_TOKEN = "SRCINFO|"
 SRC_LINES_AFTER = 4
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
@@ -153,8 +154,10 @@ def plsql_source_sql(soe_password: str, connect: str, user: str, owner: str, nam
     """The statement of a PL/SQL package body that raised an error, and the subprogram of each frame.
 
     owner/name come from an ORA-06512 line of a charbench log and must match [A-Z0-9_$#]+ (the caller
-    checks; logscan.STACK_LINE only accepts those characters). Prints SRC|line|text for the lines from
-    raised_at on, and SRCFN|line|text with the nearest FUNCTION/PROCEDURE header at or above each line.
+    checks; logscan.STACK_LINE only accepts those characters). Prints SRCINFO|max line|Y or N first: the
+    size of the package body visible to this user (0: none) and whether it is wrapped (obfuscated, so
+    its line numbers point into encoded text). Then SRC|line|text for the lines from raised_at on, and
+    SRCFN|line|text with the nearest FUNCTION/PROCEDURE header at or above each line.
     Never raises: errors come back on a SRC_ERR| line."""
     lines = [raised_at, *callers]
     fn_rows = "\n".join(
@@ -173,7 +176,13 @@ CONNECT {user}/"{soe_password}"@{connect}
 DECLARE
   fl NUMBER;
   t  VARCHAR2(4000);
+  ml NUMBER;
+  w  VARCHAR2(1);
 BEGIN
+  SELECT NVL(MAX(line), 0),
+         NVL(MAX(CASE WHEN line = 1 AND REGEXP_LIKE(text, '^\\s*package\\s+body\\s+\\S+\\s+wrapped', 'i') THEN 'Y' END), 'N')
+  INTO ml, w FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY';
+  DBMS_OUTPUT.PUT_LINE('{SRC_INFO_TOKEN}' || ml || '|' || w);
   FOR r IN (SELECT line, text FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
             AND line BETWEEN {raised_at} AND {raised_at + SRC_LINES_AFTER} ORDER BY line) LOOP
     DBMS_OUTPUT.PUT_LINE('{SRC_TOKEN}' || r.line || '|' || REPLACE(REPLACE(r.text, CHR(10)), CHR(13)));

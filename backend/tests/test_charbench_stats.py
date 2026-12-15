@@ -185,6 +185,7 @@ def test_plsql_source_lookup_sql_and_parsing():
     sql = plsql_source_sql("pw", "//scan:1521/pdbpp_250", "soe", "SOE", "ORDERENTRY", 534, [441])
     assert "owner = 'SOE' AND name = 'ORDERENTRY' AND type = 'PACKAGE BODY'" in sql
     assert "line BETWEEN 534 AND 538" in sql and "'SRCFN|441|'" in sql and "'SRCFN|534|'" in sql
+    assert "'SRCINFO|' || ml || '|' || w" in sql and "wrapped', 'i')" in sql
     out = "\n".join(["SRC|534|      SELECT a, b INTO x, y  -- comment",
                      "SRC|535|      FROM   customers",
                      "SRC|536|      WHERE  customer_id = p_customer_id;",
@@ -197,3 +198,12 @@ def test_plsql_source_lookup_sql_and_parsing():
     bad = parse_plsql_source("SRC_ERR|ORA-00942: table or view does not exist", 0, False, 30)
     assert not bad.ok and bad.error.startswith("ORA-00942")
     assert parse_plsql_source("", None, True, 30).error == "timed out after 30s"
+    full = parse_plsql_source("SRCINFO|900|N\n" + out, 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    assert full.ok and full.statement == r.statement
+    wrapped = parse_plsql_source("SRCINFO|12|Y", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    assert not wrapped.ok and wrapped.error == ("package body SOE.ORDERENTRY is wrapped (installed obfuscated); "
+                                                "the source of line 534 cannot be read")
+    none = parse_plsql_source("SRCINFO|0|N", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    assert none.error == "no package body SOE.ORDERENTRY visible to SOE"
+    short = parse_plsql_source("SRCINFO|300|N", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    assert short.error.startswith("package body SOE.ORDERENTRY has only 300 lines, fewer than 534")

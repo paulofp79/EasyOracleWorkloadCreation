@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from .sqlbuild import (PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN,
-                       SRC_ERR_TOKEN, SRC_FN_TOKEN, SRC_TOKEN)
+                       SRC_ERR_TOKEN, SRC_FN_TOKEN, SRC_INFO_TOKEN, SRC_TOKEN)
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
 TIMEOUT_CODES = (124, 137)          # GNU timeout / SIGKILL, as the script checks
@@ -117,12 +117,20 @@ class SourceResult:
     error: str = ""
 
 
-def parse_plsql_source(output: str, exit_code: int | None, timed_out: bool, timeout_s: int) -> SourceResult:
+def parse_plsql_source(output: str, exit_code: int | None, timed_out: bool, timeout_s: int,
+                       raised_at: int | None = None, obj: str = "the package", user: str = "") -> SourceResult:
+    """obj (OWNER.NAME), raised_at and user only word the errors: wrapped, missing or too short body."""
     src: list[tuple[int, str]] = []
     fns: dict[int, str] = {}
+    info: tuple[int, bool] | None = None
     for ln in output.splitlines():
         if ln.startswith(SRC_ERR_TOKEN):
             return SourceResult(False, error=_clean(ln[len(SRC_ERR_TOKEN):].strip() or "unknown error"))
+        if ln.startswith(SRC_INFO_TOKEN):
+            num, _, wrapped = ln[len(SRC_INFO_TOKEN):].strip().partition("|")
+            if num.isdigit():
+                info = (int(num), wrapped.strip().upper() == "Y")
+            continue
         for token in (SRC_FN_TOKEN, SRC_TOKEN):      # SRCFN| first: SRC| is its prefix
             if ln.startswith(token):
                 num, _, text = ln[len(token):].partition("|")
@@ -134,6 +142,18 @@ def parse_plsql_source(output: str, exit_code: int | None, timed_out: bool, time
                     else:
                         src.append((int(num), text))
                 break
+    if info is not None:
+        max_line, wrapped = info
+        line = f"line {raised_at}" if raised_at else "the failing line"
+        if wrapped:
+            return SourceResult(False, error=_clean(f"package body {obj} is wrapped (installed obfuscated); "
+                                                    f"the source of {line} cannot be read"))
+        if max_line == 0:
+            who = f" to {user.upper()}" if user else ""
+            return SourceResult(False, error=_clean(f"no package body {obj} visible{who}"))
+        if raised_at and max_line < raised_at:
+            return SourceResult(False, error=_clean(f"package body {obj} has only {max_line} lines, fewer than "
+                                                    f"{raised_at}: it was replaced since the run"))
     if src or fns:
         parts = []
         for _, text in sorted(src):

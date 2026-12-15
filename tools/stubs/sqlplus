@@ -235,6 +235,10 @@ def run_nolog(sql):
             sim.out("SRC_ERR|ORA-00942: table or view does not exist")
             return 0
         first = int(re.search(r"line BETWEEN (\d+)", sql).group(1))
+        if sim.pdb_scenario(pdb, "source") == "wrapped":
+            sim.out("SRCINFO|12|Y")          # Swingbench installed the package body obfuscated
+            return 0
+        sim.out("SRCINFO|900|N")
         sim.out("SRC|%d|      SELECT cust_first_name, cust_last_name INTO v_fname, v_lname" % first,
                 "SRC|%d|      FROM customers WHERE customer_id = p_customer_id;  -- simulated" % (first + 1),
                 "SRC|%d|      RETURN v_fname;" % (first + 2))

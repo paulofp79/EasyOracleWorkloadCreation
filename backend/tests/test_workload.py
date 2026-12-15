@@ -208,3 +208,18 @@ def test_startup_error_is_counted_once_and_traced_to_the_plsql_statement(sim_set
     assert not (rd / "error-source" / "PDBPP_015.log").exists()
     assert PW not in (rd / "error-source" / "PDBPP_016.log").read_text()
     assert log["files"][2]["label"] == "failing PL/SQL source" and any("SRC|534|" in x for x in log["lines"])
+
+
+def test_wrapped_package_says_why_there_is_no_statement(sim_settings):
+    fast(sim_settings, PDBPP_017={"workload": "rampup_error", "source": "wrapped"})
+    with TestClient(create_app(sim_settings)) as c:
+        r = run(c, {"first": 17, "last": 17, "users": 8})
+        it = items(c, r["id"])
+    assert r["status"] == "ok", r["message"]
+    one = it["PDBPP_017"]
+    assert one["failed_txns"] == 1
+    assert one["error_note"].endswith("ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)")
+    assert r["summary"]["error_pdbs"][0]["statement"] is None
+    rl = (Path(r["run_dir"]) / "run.log").read_text()
+    assert ("PDBPP_017: could not read the source of SOE.ORDERENTRY line 534: package body SOE.ORDERENTRY "
+            "is wrapped (installed obfuscated); the source of line 534 cannot be read") in rl

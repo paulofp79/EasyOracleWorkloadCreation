@@ -395,7 +395,8 @@ class Workload(Operation):
                 return
             if r.cancelled:
                 return
-            out[pdb] = parse_plsql_source(r.output, r.exit_code, r.timed_out, timeout)
+            out[pdb] = parse_plsql_source(r.output, r.exit_code, r.timed_out, timeout,
+                                          raised_at=top.line, obj=f"{top.owner}.{top.name}", user=user)
             if not out[pdb].ok:
                 ctx.log(f"{pdb}: could not read the source of {top}: {out[pdb].error}")
 

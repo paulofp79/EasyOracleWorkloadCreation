@@ -8,7 +8,7 @@ from typing import Any
 
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
-from ..naming import login_user, pdb_connect_string, schema_user
+from ..naming import pdb_connect_string, run_as_user, schema_user, workload_login
 from ..parsing import IdsResult, parse_check, parse_soe_ids
 from ..sqlbuild import check_sql, soe_ids_sql
 from .base import Operation, PlanError, SysPasswordMissing
@@ -30,6 +30,16 @@ def connect_for(params: dict[str, Any], pdb: str) -> str:
     return pdb_connect_string(pdb, params["scan_host"], params["scan_port"], params["service_suffix"])
 
 
+def login_for(params: dict[str, Any]) -> str:
+    """User the check and charbench log in as: the run-as user (e.g. SOE_APP) or the schema owner."""
+    return workload_login(params.get("schema_prefix", ""), params.get("run_as_user", ""))
+
+
+def run_as_for(params: dict[str, Any]) -> str:
+    """The run-as user when it is not the schema owner, else ''."""
+    return run_as_user(params.get("schema_prefix", ""), params.get("run_as_user", ""))
+
+
 async def soe_ids_check(runner, password: str, connect: str, user: str, log_path: Path, timeout: int,
                         on_start=None) -> IdsResult | None:
     """Customer ID range vs. real customers (see sqlbuild.soe_ids_sql). None when cancelled."""
@@ -49,6 +59,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
     conn_dir.mkdir(mode=0o700, exist_ok=True)
     sem = asyncio.Semaphore(p["check_parallel"])
     password = ctx.op.secrets["soe_password"]
+    user, run_as, owner = login_for(p), run_as_for(p), schema_user(p.get("schema_prefix", ""))
     results: dict[str, Any] = {}
 
     async def one(pdb: str) -> None:
@@ -57,7 +68,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 return
             ctx.set_item(pdb, state="checking", started_at=utcnow())
             r = await ctx.runner.run(
-                NOLOG, stdin_text=check_sql(password, connect_for(p, pdb), login_user(p.get("schema_prefix", ""))),
+                NOLOG, stdin_text=check_sql(password, connect_for(p, pdb), user, owner if run_as else ""),
                 log_path=conn_dir / f"{pdb}.log",
                 timeout=p["check_timeout"], timeout_grace=TIMEOUT_GRACE,
                 on_start=lambda res: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid, proc_starttime=res.starttime))
@@ -65,12 +76,12 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped by the user",
                              exit_code=r.exit_code)
                 return
-            res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"])
+            res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"], run_as, owner)
             warning = None
             if res.status == "OK":
                 # Data check: random customer IDs that have no row make New Order fail with ORA-01403.
                 ids = await soe_ids_check(
-                    ctx.runner, password, connect_for(p, pdb), login_user(p.get("schema_prefix", "")),
+                    ctx.runner, password, connect_for(p, pdb), user,
                     conn_dir / f"{pdb}.log", p["check_timeout"],
                     on_start=lambda res_: ctx.set_item(pdb, pid=res_.pid, pgid=res_.pgid,
                                                        proc_starttime=res_.starttime))
@@ -78,7 +89,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                     ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped by the user")
                     return
                 res.ids = ids
-                warning = ids.warning
+                warning = res.warnings
             results[pdb] = res
             ctx.set_item(pdb, state=ok_state if res.status == "OK" else fail_state, check_status=res.status,
                          check_detail=res.detail, instance=res.instance, exit_code=r.exit_code,
@@ -102,8 +113,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
 
 def check_summary(pdbs: list[str], results: dict[str, Any]) -> dict[str, Any]:
     failed = [(p, results[p].detail) for p in pdbs if p in results and results[p].status != "OK"]
-    warned = [(p, results[p].ids.warning) for p in pdbs
-              if p in results and results[p].ids is not None and results[p].ids.warning]
+    warned = [(p, results[p].warnings) for p in pdbs if p in results and results[p].warnings]
     return {"checked": len(results), "ok": sum(1 for r in results.values() if r.status == "OK"),
             "failed": len(failed), "failed_pdbs": [{"pdb": p, "detail": d} for p, d in failed[:SHOW_FAILED]],
             "failed_more": max(0, len(failed) - SHOW_FAILED),

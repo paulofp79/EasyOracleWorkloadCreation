@@ -15,7 +15,8 @@ function describe(r: Run): string {
     : r.type === "increase" ? `${(p.schemas ?? []).map((s: string) => (s ? `${s}_SOE` : "SOE")).join(", ")} · -dup ${p.dup} · ${p.parallel} parallel`
     : r.type === "create" ? `TDE ${p.use_wallet ? "on" : "off"}` : "";
   const schema = p.schema_prefix ? `${String(p.schema_prefix).toUpperCase()}_SOE` : "";
-  return [scope, schema, extra].filter(Boolean).join(" · ");
+  const runAs = r.type === "workload" && p.run_as_user ? `as ${String(p.run_as_user).toUpperCase()}` : "";
+  return [scope, schema, runAs, extra].filter(Boolean).join(" · ");
 }
 
 function useDebounced<T>(value: T, ms = 300): T {

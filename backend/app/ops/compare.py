@@ -14,7 +14,7 @@ from . import sbresults
 
 PARAM_KEYS: list[tuple[str, str]] = [
     ("prefix", "Prefix"), ("first", "First"), ("last", "Last"), ("pdbs", "Selected PDBs"),
-    ("schema_prefix", "Schema prefix"),
+    ("schema_prefix", "Schema prefix"), ("run_as_user", "Run as user"),
     ("users", "Users per PDB"), ("runtime", "Runtime"), ("start_delay", "Start delay (s)"),
     ("disable_txns", "Disabled transactions"), ("config_xml", "Config XML"), ("charbench_path", "charbench"),
     ("skip_unreachable", "Skip unreachable"), ("check_timeout", "Check timeout (s)"),

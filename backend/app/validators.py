@@ -249,6 +249,18 @@ def schema_prefix(v: Any) -> str:
     return s.upper()
 
 
+RE_ORACLE_USER = re.compile(r"[A-Za-z][A-Za-z0-9_$#]{0,127}")
+
+
+def oracle_user(v: Any) -> str:
+    """'' for the schema owner itself, else another database user (e.g. SOE_APP) that logs in instead."""
+    s = "" if v is None else _text(v)
+    if s and not RE_ORACLE_USER.fullmatch(s):
+        raise RuleError("must start with a letter and use letters, digits, '_', '$' and '#' (max 128), "
+                        "or be empty for the schema owner")
+    return s.upper()
+
+
 MAX_SCHEMAS = 50
 RE_SCHEMA_TARGET = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,25}_[0-9]{3}):(SOE|[A-Za-z][A-Za-z0-9_]{0,25}_SOE)", re.I)
 
@@ -296,6 +308,7 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "confirm_delete": confirm_delete,
     "cdb_connect": cdb_connect,
     "schema_prefix": schema_prefix,
+    "oracle_user": oracle_user,
     "schema_prefixes": schema_prefixes,
     "schema_targets": schema_targets,
     "cdb_service": cdb_service,
@@ -341,6 +354,7 @@ PROFILE_FIELDS: dict[str, tuple[str, Any]] = {
     "config_xml": ("abs_path", "/home/oracle/swingbench/configs/SOE_Server_Side_V2.xml"),
     "disable_txns": ("disable_txns", "SQ,WQ,WA"),
     "start_delay": ("start_delay", 0.0),
+    "workload_user": ("oracle_user", ""),
     "log_dir": ("abs_path", "/home/oracle/charbench-logs"),
 }
 

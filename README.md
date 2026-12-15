@@ -28,6 +28,10 @@ check SOE connections and run one `charbench` workload per PDB at the same time:
   (SOE, BATCH1_SOE, …) across a PDB range or selection, several sbutil processes at a time.
 * **Check connections** and **Run workload**: parallel SOE login check, then one charbench per PDB,
   live 250-tile grid with per-PDB logs, Stop all, log scan for ORA-/TNS-/exception text.
+* **Run as another user**: Run workload can log in as a separate database user (e.g. `SOE_APP`) that has
+  grants on the SOE schema instead of SOE itself. The connection check verifies the user sees the core tables
+  and resolves them without the `SOE.` prefix (synonyms or a logon trigger setting `CURRENT_SCHEMA`); the plan
+  shows the grant and trigger SQL to run in each PDB.
 * **Live throughput charts**: charbench's per-second table (TPS, TPM, users, errors, response time per
   transaction) parsed as it is printed and charted every second, for all PDBs added up on the run page and
   for one PDB in its drawer; rebuilt from the charbench logs for past runs (`GET /api/runs/{id}/stats`,

@@ -30,3 +30,14 @@ def schema_user(schema_prefix: str = "") -> str:
 def login_user(schema_prefix: str = "") -> str:
     """User name written into SQL and command lines: 'soe' exactly as the scripts write it, or <PREFIX>_SOE."""
     return schema_user(schema_prefix) if schema_prefix else "soe"
+
+
+def run_as_user(schema_prefix: str = "", run_as: str = "") -> str:
+    """Workload login other than the schema owner (e.g. SOE_APP), or '' when the owner itself logs in."""
+    u = (run_as or "").upper()
+    return u if u and u != schema_user(schema_prefix) else ""
+
+
+def workload_login(schema_prefix: str = "", run_as: str = "") -> str:
+    """User charbench and the connection check log in as: the run-as user, else the schema owner."""
+    return run_as_user(schema_prefix, run_as) or login_user(schema_prefix)

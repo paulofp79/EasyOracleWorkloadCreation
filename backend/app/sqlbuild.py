@@ -12,6 +12,7 @@ SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
 SOE_IDS_TOKEN = "SOE_IDS|"
 SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
+SOE_RESOLVE_TOKEN = "SOE_RESOLVE|"
 SRC_TOKEN = "SRC|"
 SRC_FN_TOKEN = "SRCFN|"
 SRC_ERR_TOKEN = "SRC_ERR|"
@@ -97,16 +98,80 @@ EXIT
 """
 
 
-def check_sql(soe_password: str, connect: str, user: str = "soe") -> str:
-    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check."""
+def check_sql(soe_password: str, connect: str, user: str = "soe", owner: str = "") -> str:
+    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check.
+
+    owner: schema owner when another user (e.g. SOE_APP) logs in. The core tables are then counted among
+    the owner's tables that user can see (ALL_TABLES lists only tables it holds a privilege on), and a
+    SOE_RESOLVE| line says whether the names Swingbench uses without a schema prefix (CUSTOMERS, then the
+    ORDERENTRY package) resolve for it, through synonyms or a CURRENT_SCHEMA set at logon."""
     tables = ",".join(f"'{t}'" for t in SOE_CORE_TABLES)
-    return f"""WHENEVER SQLERROR EXIT FAILURE
+    if not owner:
+        return f"""WHENEVER SQLERROR EXIT FAILURE
 SET DEFINE OFF
 SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
 SET LINESIZE 300 TRIMSPOOL ON
 CONNECT {user}/"{soe_password}"@{connect}
 SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM user_tables WHERE table_name IN ({tables})) FROM dual;
 EXIT
+"""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM all_tables WHERE owner = '{owner}' AND table_name IN ({tables})) FROM dual;
+DECLARE
+  n NUMBER;
+  s VARCHAR2(128);
+  a VARCHAR2(128);
+  b VARCHAR2(128);
+  l VARCHAR2(128);
+  pt NUMBER;
+  ob NUMBER;
+BEGIN
+  BEGIN
+    EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM customers WHERE ROWNUM = 1' INTO n;
+  EXCEPTION WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}TABLE|' || SUBSTR(SQLERRM, 1, 150));
+    RETURN;
+  END;
+  BEGIN
+    DBMS_UTILITY.NAME_RESOLVE('ORDERENTRY', 1, s, a, b, l, pt, ob);
+  EXCEPTION WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}PACKAGE|' || SUBSTR(SQLERRM, 1, 150));
+    RETURN;
+  END;
+  DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}OK|');
+END;
+/
+EXIT
+"""
+
+
+def run_as_setup_sql(user: str, owner: str) -> str:
+    """What a DBA runs in each PDB (as SYSDBA) so that user can run the Swingbench workload on owner's schema.
+    Shown on the Run workload plan; the app never runs it."""
+    return f"""-- In each PDB, as SYSDBA. {user} must exist (CREATE USER {user} IDENTIFIED BY "..."; GRANT CREATE SESSION TO {user};)
+BEGIN
+  FOR t IN (SELECT table_name FROM dba_tables WHERE owner = '{owner}') LOOP
+    EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON {owner}."' || t.table_name || '" TO {user}';
+  END LOOP;
+  FOR s IN (SELECT sequence_name FROM dba_sequences WHERE sequence_owner = '{owner}') LOOP
+    EXECUTE IMMEDIATE 'GRANT SELECT ON {owner}."' || s.sequence_name || '" TO {user}';
+  END LOOP;
+  FOR p IN (SELECT object_name FROM dba_objects WHERE owner = '{owner}' AND object_type = 'PACKAGE') LOOP
+    EXECUTE IMMEDIATE 'GRANT EXECUTE ON {owner}."' || p.object_name || '" TO {user}';
+  END LOOP;
+END;
+/
+-- Swingbench names tables and the ORDERENTRY package without a schema: resolve them to {owner} at logon.
+CREATE OR REPLACE TRIGGER {user}.set_{owner.lower()}_schema AFTER LOGON ON {user}.SCHEMA
+BEGIN
+  EXECUTE IMMEDIATE 'ALTER SESSION SET CURRENT_SCHEMA = {owner}';
+END;
+/
 """
 
 

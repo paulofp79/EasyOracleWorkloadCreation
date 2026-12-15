@@ -161,9 +161,11 @@ def test_one_printed_error_is_one_failed_transaction_at_startup():
     assert res.error_lines == 4                      # what the tile used to call "4 error line(s)"
     assert res.first_error == "java.sql.SQLException: ORA-01403: no data found"
     assert res.stack == [PlsqlFrame("SOE", "ORDERENTRY", 534), PlsqlFrame("SOE", "ORDERENTRY", 441)]
-    assert res.where() == "ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)"
-    assert res.where({534: "f1", 441: "neworder"}) == \
-        "ORA-01403 at SOE.ORDERENTRY line 534 (f1) (called from line 441 (neworder))"
+    # Without the source the frames are only listed: 534 is newOrder's handler re-raising (RAISE;).
+    assert res.where() == "ORA-01403 in SOE.ORDERENTRY, stack: line 534, line 441"
+    assert res.where({534: "neworder", 441: "neworder"}, 441, [534]) == \
+        "ORA-01403 at SOE.ORDERENTRY line 441 (neworder), re-raised at line 534 (neworder)"
+    assert res.where({}, 534, []) == "ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)"
     ps = cbs.PdbSeries.from_lines(NO_DATA, time.mktime((2026, 12, 14, 13, 45, 0, 0, 0, -1)))
     assert ps.errors_total == 1 and ps.transactions_total == 130 + 678 + 843 + 829
     assert ps.errors_at_startup_only()
@@ -182,28 +184,33 @@ def test_errors_after_startup_are_not_startup_only():
 def test_plsql_source_lookup_sql_and_parsing():
     from app.parsing import parse_plsql_source
     from app.sqlbuild import plsql_source_sql
-    sql = plsql_source_sql("pw", "//scan:1521/pdbpp_250", "soe", "SOE", "ORDERENTRY", 534, [441])
+    sql = plsql_source_sql("pw", "//scan:1521/pdbpp_250", "soe", "SOE", "ORDERENTRY", [534, 441])
     assert "owner = 'SOE' AND name = 'ORDERENTRY' AND type = 'PACKAGE BODY'" in sql
-    assert "line BETWEEN 534 AND 538" in sql and "'SRCFN|441|'" in sql and "'SRCFN|534|'" in sql
+    assert "(line BETWEEN 534 AND 574 OR line BETWEEN 441 AND 481)" in sql
+    assert "'SRCFN|441|'" in sql and "'SRCFN|534|'" in sql
     assert "'SRCINFO|' || ml || '|' || w" in sql and "wrapped', 'i')" in sql
-    out = "\n".join(["SRC|534|      SELECT a, b INTO x, y  -- comment",
-                     "SRC|535|      FROM   customers",
-                     "SRC|536|      WHERE  customer_id = p_customer_id;",
-                     "SRC|537|      RETURN x;",
-                     "SRCFN|534|  FUNCTION getCustomerDetails(p_customer_id IN NUMBER) RETURN VARCHAR2 IS",
-                     "SRCFN|441|  function neworder(p_customer_id INTEGER, min_sleep INTEGER) RETURN VARCHAR IS"])
-    r = parse_plsql_source(out, 0, False, 30)
-    assert r.ok and r.statement == "SELECT a, b INTO x, y FROM customers WHERE customer_id = p_customer_id;"
-    assert r.functions == {534: "getcustomerdetails", 441: "neworder"}
+    # Swingbench 2.7 SOE.ORDERENTRY as the user's PDB has it: the INSERT failed, the handler re-raised.
+    out = "\n".join(["SRCINFO|1070|N",
+                     "SRC|441|   INSERT INTO orders", "SRC|442|     (", "SRC|443|       order_id,",
+                     "SRC|444|       order_date  -- when", "SRC|445|     ) VALUES (orders_seq.nextval, sysdate);",
+                     "SRC|446|   x := 1;",
+                     "SRC|532|   exception when others then", "SRC|533|     dbms_application_info.set_module(null,null);",
+                     "SRC|534|     raise;", "SRC|535|  end newOrder;",
+                     "SRCFN|534|  FUNCTION newOrder(p_customer_id INTEGER) RETURN VARCHAR IS",
+                     "SRCFN|441|  function newOrder(p_customer_id INTEGER) RETURN VARCHAR IS"])
+    r = parse_plsql_source(out, 0, False, 30, [534, 441], "SOE.ORDERENTRY", "soe")
+    assert r.ok and r.raised_at == 441 and r.reraised == [534]
+    assert r.statement == "INSERT INTO orders ( order_id, order_date ) VALUES (orders_seq.nextval, sysdate);"
+    assert r.functions == {534: "neworder", 441: "neworder"}
+    plain = parse_plsql_source("SRC|20|  SELECT 1 INTO x FROM dual;", 0, False, 30, [20])
+    assert plain.raised_at == 20 and plain.reraised == [] and plain.statement == "SELECT 1 INTO x FROM dual;"
     bad = parse_plsql_source("SRC_ERR|ORA-00942: table or view does not exist", 0, False, 30)
     assert not bad.ok and bad.error.startswith("ORA-00942")
     assert parse_plsql_source("", None, True, 30).error == "timed out after 30s"
-    full = parse_plsql_source("SRCINFO|900|N\n" + out, 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
-    assert full.ok and full.statement == r.statement
-    wrapped = parse_plsql_source("SRCINFO|12|Y", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    wrapped = parse_plsql_source("SRCINFO|12|Y", 0, False, 30, [534, 441], "SOE.ORDERENTRY", "soe")
     assert not wrapped.ok and wrapped.error == ("package body SOE.ORDERENTRY is wrapped (installed obfuscated); "
                                                 "the source of line 534 cannot be read")
-    none = parse_plsql_source("SRCINFO|0|N", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    none = parse_plsql_source("SRCINFO|0|N", 0, False, 30, [534], "SOE.ORDERENTRY", "soe")
     assert none.error == "no package body SOE.ORDERENTRY visible to SOE"
-    short = parse_plsql_source("SRCINFO|300|N", 0, False, 30, 534, "SOE.ORDERENTRY", "soe")
+    short = parse_plsql_source("SRCINFO|300|N", 0, False, 30, [534, 441], "SOE.ORDERENTRY", "soe")
     assert short.error.startswith("package body SOE.ORDERENTRY has only 300 lines, fewer than 534")

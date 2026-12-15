@@ -230,21 +230,29 @@ def run_nolog(sql):
         return 0
     sim.delay("check_ok")
     if "'SRC|'" in sql:
-        # Source of the PL/SQL statement that raised a workload error (simulated package text).
+        # Source around the PL/SQL frames of a workload error. Simulated package text laid out like
+        # Swingbench 2.7's SOE.ORDERENTRY: newOrder's INSERT at 441, its handler re-raises at 534.
         if m.group(1).upper() not in sim.schemas(p):
             sim.out("SRC_ERR|ORA-00942: table or view does not exist")
             return 0
-        first = int(re.search(r"line BETWEEN (\d+)", sql).group(1))
         if sim.pdb_scenario(pdb, "source") == "wrapped":
             sim.out("SRCINFO|12|Y")          # Swingbench installed the package body obfuscated
             return 0
-        sim.out("SRCINFO|900|N")
-        sim.out("SRC|%d|      SELECT cust_first_name, cust_last_name INTO v_fname, v_lname" % first,
-                "SRC|%d|      FROM customers WHERE customer_id = p_customer_id;  -- simulated" % (first + 1),
-                "SRC|%d|      RETURN v_fname;" % (first + 2))
+        body = {402: "  FUNCTION newOrder(p_customer_id INTEGER, min_sleep INTEGER, max_sleep INTEGER) RETURN VARCHAR IS",
+                441: "   INSERT INTO orders", 442: "     (", 443: "       order_id,", 444: "       order_date,",
+                445: "       customer_id", 446: "     )", 447: "     VALUES", 448: "     (",
+                449: "       orders_seq.nextval,", 450: "       systimestamp,", 451: "       cust_id  -- simulated",
+                452: "     )", 453: "     RETURNING order_id INTO orderId;",
+                532: "   exception when others then", 533: "     dbms_application_info.set_module(null,null);",
+                534: "     raise;", 535: "  end newOrder;"}
+        sim.out("SRCINFO|1070|N")
+        wanted = set()
+        for a, b in re.findall(r"line BETWEEN (\d+) AND (\d+)", sql):
+            wanted.update(range(int(a), int(b) + 1))
+        for ln in sorted(wanted & set(body)):
+            sim.out("SRC|%d|%s" % (ln, body[ln]))
         for ln in re.findall(r"'SRCFN\|(\d+)\|'", sql):
-            name = "getCustomerDetails" if int(ln) == first else "neworder"
-            sim.out("SRCFN|%s|  FUNCTION %s(p_customer_id INTEGER) RETURN VARCHAR IS" % (ln, name))
+            sim.out("SRCFN|%s|%s" % (ln, body[402]))
         return 0
     if "'SOE_IDS|'" in sql:
         # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.

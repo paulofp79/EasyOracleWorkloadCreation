@@ -38,6 +38,7 @@ SOURCE_DIR = "error-source"
 SOURCE_MAX_PDBS = 5        # PDBs whose failing PL/SQL statement is looked up after the run
 SOURCE_MIN_TIMEOUT = 30
 NOTE_MAX = 400
+NOTE_STATEMENT = 160    # the full statement is in the summary (error_pdbs[].statement)
 
 
 def runtime_seconds(rt: str) -> int:
@@ -60,6 +61,12 @@ def plural(n: int, word: str) -> str:
     return f"{n:,} {word}{'' if n == 1 else 's'}"
 
 
+def where_of(scan: ScanResult, src: SourceResult | None) -> str:
+    if src is not None and src.ok:
+        return scan.where(src.functions, src.raised_at, src.reraised)
+    return scan.where()
+
+
 def error_note(failed: int | None, total: int, startup_only: bool, scan: ScanResult,
                src: SourceResult | None = None) -> str | None:
     """One line on a PDB's errors: how many transactions failed, when, and where the first one did."""
@@ -73,10 +80,11 @@ def error_note(failed: int | None, total: int, startup_only: bool, scan: ScanRes
         if startup_only:
             text += ", all while the users were logging on"
         parts.append(text)
-    where = scan.where(src.functions if src is not None and src.ok else None)
+    where = where_of(scan, src)
     if where:
         if src is not None and src.ok and src.statement:
-            where += f": {src.statement}"
+            stmt = src.statement
+            where += ": " + (stmt if len(stmt) <= NOTE_STATEMENT else stmt[:NOTE_STATEMENT - 1] + "…")
         parts.append(where)
     elif scan.first_error:
         parts.append(scan.first_error)
@@ -341,7 +349,7 @@ class Workload(Operation):
                 src = sources.get(pdb)
                 with_errors.append({"pdb": pdb, "lines": res.error_lines, "first": res.first_error,
                                     "failed": failed_n, "transactions": total, "startup_only": startup,
-                                    "where": res.where(), "note": note,
+                                    "where": where_of(res, src), "note": note,
                                     "statement": src.statement if src is not None and src.ok else None})
                 ctx.log(f"{pdb}: {note}")
         ctx.write_artifact("summary.tsv", "\n".join(lines) + "\n")
@@ -385,8 +393,8 @@ class Workload(Operation):
         async def one(pdb: str) -> None:
             stack = scans[pdb][0].stack
             top = stack[0]
-            callers = [f.line for f in stack[1:] if (f.owner, f.name) == (top.owner, top.name)]
-            sql = plsql_source_sql(password, connect_for(p, pdb), user, top.owner, top.name, top.line, callers)
+            frames = list(dict.fromkeys(f.line for f in stack if (f.owner, f.name) == (top.owner, top.name)))
+            sql = plsql_source_sql(password, connect_for(p, pdb), user, top.owner, top.name, frames)
             try:
                 r = await ctx.runner.run(NOLOG, stdin_text=sql, log_path=src_dir / f"{pdb}.log",
                                          timeout=timeout, timeout_grace=TIMEOUT_GRACE)
@@ -396,7 +404,7 @@ class Workload(Operation):
             if r.cancelled:
                 return
             out[pdb] = parse_plsql_source(r.output, r.exit_code, r.timed_out, timeout,
-                                          raised_at=top.line, obj=f"{top.owner}.{top.name}", user=user)
+                                          frames=frames, obj=f"{top.owner}.{top.name}", user=user)
             if not out[pdb].ok:
                 ctx.log(f"{pdb}: could not read the source of {top}: {out[pdb].error}")
 

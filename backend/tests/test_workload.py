@@ -194,17 +194,18 @@ def test_startup_error_is_counted_once_and_traced_to_the_plsql_statement(sim_set
     assert one["first_error"] == "java.sql.SQLException: ORA-01403: no data found"
     note = one["error_note"]
     assert note.startswith("1 failed transaction of ") and "all while the users were logging on" in note
-    assert ("ORA-01403 at SOE.ORDERENTRY line 534 (getcustomerdetails) (called from line 441 (neworder)): "
-            "SELECT cust_first_name, cust_last_name INTO v_fname, v_lname FROM customers WHERE "
-            "customer_id = p_customer_id;") in note
+    # Line 534 is newOrder's handler re-raising; the INSERT at 441 is what failed.
+    assert ("ORA-01403 at SOE.ORDERENTRY line 441 (neworder), re-raised at line 534 (neworder): "
+            "INSERT INTO orders ( order_id, order_date, customer_id ) VALUES ( orders_seq.nextval, "
+            "systimestamp, cust_id ) RETURNING order_id INTO orderId;") in note
     e = r["summary"]["error_pdbs"][0]
     assert e["pdb"] == "PDBPP_016" and e["failed"] == 1 and e["startup_only"] is True
-    assert e["where"] == "ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)"
-    assert e["statement"].startswith("SELECT cust_first_name") and e["statement"].endswith(";")
+    assert e["where"] == "ORA-01403 at SOE.ORDERENTRY line 441 (neworder), re-raised at line 534 (neworder)"
+    assert e["statement"].startswith("INSERT INTO orders") and e["statement"].endswith("INTO orderId;")
     assert r["summary"]["failed_txns"] == 1 and r["summary"]["startup_only"] == 1
     assert it["PDBPP_015"]["failed_txns"] == 0 and it["PDBPP_015"]["error_note"] is None
     rd = Path(r["run_dir"])
-    assert "SRC|534|" in (rd / "error-source" / "PDBPP_016.log").read_text()
+    assert "SRC|534|     raise;" in (rd / "error-source" / "PDBPP_016.log").read_text()
     assert not (rd / "error-source" / "PDBPP_015.log").exists()
     assert PW not in (rd / "error-source" / "PDBPP_016.log").read_text()
     assert log["files"][2]["label"] == "failing PL/SQL source" and any("SRC|534|" in x for x in log["lines"])
@@ -218,7 +219,7 @@ def test_wrapped_package_says_why_there_is_no_statement(sim_settings):
     assert r["status"] == "ok", r["message"]
     one = it["PDBPP_017"]
     assert one["failed_txns"] == 1
-    assert one["error_note"].endswith("ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)")
+    assert one["error_note"].endswith("ORA-01403 in SOE.ORDERENTRY, stack: line 534, line 441")
     assert r["summary"]["error_pdbs"][0]["statement"] is None
     rl = (Path(r["run_dir"]) / "run.log").read_text()
     assert ("PDBPP_017: could not read the source of SOE.ORDERENTRY line 534: package body SOE.ORDERENTRY "

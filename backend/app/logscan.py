@@ -37,7 +37,8 @@ class PlsqlFrame:
 class ScanResult:
     error_lines: int
     first_error: str
-    # PL/SQL call stack of the first error, innermost (where it was raised) first.
+    # PL/SQL stack of the first error as printed: innermost first, a re-raise before the line it
+    # re-raises.
     stack: list[PlsqlFrame] = field(default_factory=list)
 
     @property
@@ -45,24 +46,39 @@ class ScanResult:
         m = ORA_CODE.search(self.first_error)
         return m[0] if m else ""
 
-    def where(self, functions: dict[int, str] | None = None) -> str:
-        """'ORA-01403 at SOE.ORDERENTRY line 534 (called from line 441)', or '' without a stack.
+    def where(self, functions: dict[int, str] | None = None, raised_at: int | None = None,
+              reraised: list[int] | tuple[int, ...] = ()) -> str:
+        """Where the first error happened, or '' without a PL/SQL stack.
 
-        functions: subprogram per line of the raising package (from its source), shown after the line."""
+        Without the source (raised_at None) the frames are only listed: the first one is often a bare
+        RAISE in an exception handler, not the statement that failed:
+            'ORA-01403 in SOE.ORDERENTRY, stack: line 534, line 441'
+        With it (see parsing.parse_plsql_source):
+            'ORA-01403 at SOE.ORDERENTRY line 441 (neworder), re-raised at line 534 (neworder)'
+        functions: subprogram per frame line of the package, shown after the line."""
         if not self.stack:
             return ""
         fns = functions or {}
         top = self.stack[0]
+        code = self.error_code or "error"
 
-        def frame(f: PlsqlFrame, short: bool) -> str:
-            text = f"line {f.line}" if short else str(f)
+        def frame(f: PlsqlFrame) -> str:
             same = (f.owner, f.name) == (top.owner, top.name)
+            text = f"line {f.line}" if same else str(f)
             return text + (f" ({fns[f.line]})" if same and f.line in fns else "")
 
-        text = f"{self.error_code or 'error'} at {frame(top, False)}"
-        callers = [frame(f, (f.owner, f.name) == (top.owner, top.name)) for f in self.stack[1:]]
+        if raised_at is None:
+            return f"{code} in {top.owner}.{top.name}, stack: " + ", ".join(frame(f) for f in self.stack)
+        idx = next((i for i, f in enumerate(self.stack)
+                    if f.line == raised_at and (f.owner, f.name) == (top.owner, top.name)), 0)
+        main = self.stack[idx]
+        text = f"{code} at {main.owner}.{main.name} {frame(main)}"
+        callers = [frame(f) for f in self.stack[idx + 1:] if f.line not in reraised]
         if callers:
             text += " (called from " + ", ".join(callers) + ")"
+        again = [frame(f) for f in self.stack if f.line in reraised and f is not main]
+        if again:
+            text += ", re-raised at " + ", ".join(again)
         return text
 
 

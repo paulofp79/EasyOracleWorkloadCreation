@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/runs", tags=["artifacts"])
 
 MAX_LIST = 5000
 CSV_COLUMNS = ["pdb", "state", "check_status", "check_detail", "instance", "exit_code", "error_count", "first_error",
-               "started_at", "ended_at", "duration_s", "pid", "detail", "check_warning"]
+               "started_at", "ended_at", "duration_s", "pid", "detail", "check_warning", "failed_txns", "error_note"]
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 MEDIA = {".xml": "application/xml", ".pdf": "application/pdf"}
 INLINE = (".log", ".tsv", ".txt", ".pdf")

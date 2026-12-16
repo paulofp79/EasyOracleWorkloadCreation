@@ -15,6 +15,7 @@ const FIELDS: [string, string, string, string, string?, string?][] = [
   ["first", "First", "pdb_number", "workload_first"],
   ["last", "Last", "pdb_number", "workload_last"],
   ["schema_prefix", "Schema prefix", "schema_prefix", "schema_prefix", undefined, "Empty = SOE; BATCH1 = user BATCH1_SOE"],
+  ["run_as_user", "Run as user", "oracle_user", "workload_user", undefined, "Empty = the schema owner; e.g. SOE_APP"],
   ["users", "Users per PDB (-uc)", "positive_int", "users"],
   ["runtime", "Runtime (-rt)", "runtime", "runtime", undefined, "HH:MM"],
   ["disable_txns", "Disabled transactions (-di)", "disable_txns", "disable_txns", undefined, "Empty = none"],
@@ -69,12 +70,15 @@ export default function Workload() {
     onSuccess: (r) => { setPassword(""); navigate(`/runs/${r.run_id}`); }, onError });
 
   if (!values) return <h1>Run workload</h1>;
+  const owner = values.schema_prefix.trim() ? `${values.schema_prefix.trim().toUpperCase()}_SOE` : "SOE";
+  const runAs = values.run_as_user.trim().toUpperCase();
+  const loginUser = runAs && runAs !== owner ? runAs : owner;
   const set = (k: string, v: string) => { setValues({ ...values, [k]: v }); reset(); setServerErrors(({ [k]: _x, ...r }) => r); };
   const load = plan?.load;
   const blockers: string[] = [];
   if (!plan) blockers.push("run the plan");
   if (plan?.blocked) blockers.push("fix the problems the plan reports");
-  if (!password) blockers.push("enter the SOE password");
+  if (!password) blockers.push(`enter the ${loginUser} password`);
   if (load?.heavy && !heavyOk) blockers.push("acknowledge the load warning");
   const hasErrors = Object.keys(clientErrors).length > 0;
 
@@ -109,7 +113,7 @@ export default function Workload() {
         <fieldset>
           <legend>Credentials</legend>
           <div className="fields">
-            <FormField name="soe_password" label="SOE password" type="password" value={password} error={errors.soe_password}
+            <FormField name="soe_password" label={`${loginUser} password`} type="password" value={password} error={errors.soe_password}
                        autoComplete="new-password" info={FIELD_INFO.soe_password_workload}
                        onChange={(v) => { setPassword(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
           </div>
@@ -130,6 +134,22 @@ export default function Workload() {
               {plan.launch_s ? <>, launched over about {fmtDuration(plan.launch_s)}</> : <>, all launched at once</>}.
               Expect roughly {fmtDuration((plan.runtime_s ?? 0) + (plan.launch_s ?? 0))} after the check.
             </p>
+            {plan.run_as_user && (
+              <>
+                <p>
+                  charbench logs in as <strong className="mono">{plan.run_as_user}</strong> and runs on schema{" "}
+                  <strong className="mono">{plan.schema_user}</strong>. The connection check verifies
+                  that {plan.run_as_user} sees the {plan.schema_user} tables and can use them without
+                  the <span className="mono">{plan.schema_user}.</span> prefix.
+                </p>
+                {plan.run_as_sql && (
+                  <details className="field">
+                    <summary>SQL that gives {plan.run_as_user} this access (run it yourself in each PDB)</summary>
+                    <pre className="cmd">{plan.run_as_sql}</pre>
+                  </details>
+                )}
+              </>
+            )}
             {load && (
               <div className={load.heavy ? "danger-box" : "muted"}>
                 <p>{load.heavy ? <strong>Heavy load: </strong> : null}{load.message}.</p>

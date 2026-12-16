@@ -32,6 +32,8 @@ const PDB_NAME = /^[A-Za-z][A-Za-z0-9_]{0,25}_[0-9]{3}$/;
 export const RULES: Record<string, Rule> = {
   schema_prefix: (v) => (v == null || v === "" || (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,25}$/.test(v)) ? null
     : "must start with a letter and use letters, digits and underscore (max 26), or be empty for SOE"),
+  oracle_user: (v) => (v == null || v === "" || (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/.test(v)) ? null
+    : "must start with a letter and use letters, digits, '_', '$' and '#' (max 128), or be empty for the schema owner"),
   schema_prefixes: (v) => {
     if (!Array.isArray(v) || v.length === 0) return "must be a non-empty list of schema prefixes ('' for SOE)";
     if (v.length > 50) return "at most 50 schemas";

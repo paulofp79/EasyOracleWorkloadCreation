@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 ROLE_ADMIN, ROLE_OPERATOR = "admin", "operator"
 ROLES = (ROLE_ADMIN, ROLE_OPERATOR)
@@ -43,6 +43,7 @@ class Database:
             self._migrate_v3()
             self._migrate_v4()
             self._migrate_v5()
+            self._migrate_v6()
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _columns(self, table: str) -> set[str]:
@@ -83,6 +84,14 @@ class Database:
             self.conn.execute("ALTER TABLE run_items ADD COLUMN check_warning TEXT")
         if "warning" not in self._columns("last_checks"):
             self.conn.execute("ALTER TABLE last_checks ADD COLUMN warning TEXT")
+
+    def _migrate_v6(self) -> None:
+        """v6: failed transactions of a workload (charbench Errors column) and where the first one failed."""
+        cols = self._columns("run_items")
+        if "failed_txns" not in cols:
+            self.conn.execute("ALTER TABLE run_items ADD COLUMN failed_txns INTEGER")
+        if "error_note" not in cols:
+            self.conn.execute("ALTER TABLE run_items ADD COLUMN error_note TEXT")
 
     def tx(self):
         return _Tx(self.conn)
@@ -213,7 +222,8 @@ class Database:
         return {r["state"]: r["n"] for r in rows}
 
     ITEM_FIELDS = ("state", "con_uid", "check_status", "check_detail", "instance", "pid", "pgid", "proc_starttime",
-                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error", "check_warning")
+                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error", "check_warning",
+                   "failed_txns", "error_note")
 
     def get_items(self, run_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM run_items WHERE run_id = ? ORDER BY ord", (run_id,)).fetchall()

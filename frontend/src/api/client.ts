@@ -87,8 +87,13 @@ export interface RunItem {
   started_at: string | null;
   ended_at: string | null;
   detail: string | null;
+  /** Lines of the charbench log with error text (one printed error is several lines). */
   error_count: number | null;
   first_error: string | null;
+  /** Failed transactions: the sum of charbench's Errors column (workload runs). */
+  failed_txns?: number | null;
+  /** How many transactions failed, when, and the PL/SQL statement where the first one did. */
+  error_note?: string | null;
   /** Customer ID check: sparse IDs make New Order fail with ORA-01403. Does not fail the check. */
   check_warning?: string | null;
 }
@@ -164,6 +169,9 @@ export interface Plan {
   warnings: string[];
   example_connect?: string;
   schema_user?: string;
+  login_user?: string;
+  run_as_user?: string | null;
+  run_as_sql?: string | null;
   tablespace?: string;
   schemas?: string[];
   pdb_count?: number;

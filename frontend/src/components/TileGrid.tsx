@@ -10,8 +10,9 @@ const Tile = memo(function Tile({ item, selected, onSelect }: {
   // Increase SOE with several schemas: items are PDBPP_001:BATCH1_SOE
   const [pdbPart, schemaPart] = item.pdb.split(":");
   const num = pdbPart.slice(-3);
-  const errs = item.error_count ?? 0;
-  const errText = (errs ? `, ${errs} error line(s) in the log: ${item.first_error ?? ""}` : "")
+  const errs = (item.error_count ?? 0) + (item.failed_txns ?? 0);
+  const errText = (errs ? (item.error_note ? `, ${item.error_note}`
+    : `, ${item.error_count} error line(s) in the log: ${item.first_error ?? ""}`) : "")
     + (item.check_warning ? `, warning: ${item.check_warning}` : "");
   return (
     <button

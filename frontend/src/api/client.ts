@@ -231,6 +231,8 @@ export interface Stats {
   columns: string[];
   points: number[][];
   pdbs?: number;
+  /** Whole run only: each PDB's TPS in the seconds of `points` ([t, tps of names[0], …]; a missing value is 0). */
+  by_pdb?: { names: string[]; points: number[][] };
   utc_offset_s: number;
 }
 

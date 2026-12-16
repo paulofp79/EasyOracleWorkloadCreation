@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clock, fmtNum, niceMax, timeTicks } from "../lib/chart";
 
 export type Series = [number, number][];          // [epoch seconds, value]
@@ -18,6 +18,7 @@ export default function LineChart({ data, label, unit = "", color = "var(--s1)",
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
+  const fade = `fade${useId().replace(/:/g, "")}`;
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -58,8 +59,8 @@ export default function LineChart({ data, label, unit = "", color = "var(--s1)",
       line += `${prev === null || t - prev > 5 ? "M" : "L"}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
       prev = t;
     }
-    const area = drawn.length > 1 && !compact
-      ? `${line.replace(/^M/, "M")}L${x(drawn[drawn.length - 1][0]).toFixed(1)},${y(0)}L${x(drawn[0][0]).toFixed(1)},${y(0)}Z`
+    const area = drawn.length > 1 && !/.M/.test(line)       // one unbroken run: fill under it
+      ? `${line}L${x(drawn[drawn.length - 1][0]).toFixed(1)},${y(0)}L${x(drawn[0][0]).toFixed(1)},${y(0)}Z`
       : "";
     return { line, area };
   }, [drawn, kind, t0, t1, w, h, ymax.max]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,7 +115,13 @@ export default function LineChart({ data, label, unit = "", color = "var(--s1)",
         ))}
         {kind === "line" ? (
           <>
-            {path.area && <path d={path.area} fill={color} opacity={0.1} />}
+            <defs>
+              <linearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={compact ? 0.32 : 0.45} />
+                <stop offset="100%" stopColor={color} stopOpacity={0.04} />
+              </linearGradient>
+            </defs>
+            {path.area && <path d={path.area} fill={`url(#${fade})`} />}
             <path d={path.line} fill="none" stroke={color} strokeWidth={compact ? 1.5 : 2} strokeLinejoin="round" strokeLinecap="round" />
           </>
         ) : (

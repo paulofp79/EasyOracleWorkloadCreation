@@ -12,7 +12,8 @@ of the interval, and the columns after Errors the average response time (ms) of 
 `PdbSeries` keeps one PDB's samples. `RunStats` adds the PDBs up second by second: each PDB counts with
 its latest sample of at most HOLD_S seconds before, so a PDB whose line lands a little late, or skips a
 second, does not make the total jump. Errors are counted once, in the second their sample is consumed.
-Response times are averaged across PDBs, weighted by each PDB's TPS.
+Response times are averaged across PDBs, weighted by each PDB's TPS. Each PDB's share of the TPS total is
+kept too (`by_pdb`), for the stacked TPS chart.
 """
 from __future__ import annotations
 
@@ -139,6 +140,8 @@ class RunStats:
     def __init__(self) -> None:
         self.pdbs: dict[str, PdbSeries] = {}
         self.points: list[list[float]] = []     # [t, tps, tpm, errors, users, pdbs, resp...]
+        self.pdb_points: list[list[float]] = []  # [t, tps of each PDB in self.pdbs order]; a row has no
+        # value for a PDB added after it (the client reads that as 0)
         self._next_t: int | None = None
         self._cursor: dict[str, int] = {}
         self._current: dict[str, Sample] = {}
@@ -175,7 +178,9 @@ class RunStats:
             tps = tpm = errors = users = count = 0
             wsum = [0.0] * n
             plain = [0.0] * n
+            shares: list[float] = []
             for pdb, ps in self.pdbs.items():
+                shares.append(0)
                 i = self._cursor.get(pdb, 0)
                 samples = ps.samples
                 while i < len(samples) and samples[i].t <= t:
@@ -188,6 +193,7 @@ class RunStats:
                     continue
                 count += 1
                 tps += cur.tps
+                shares[-1] = cur.tps
                 tpm += cur.tpm
                 users += cur.users
                 for k, r in enumerate(cur.resp[:n]):
@@ -198,6 +204,7 @@ class RunStats:
             else:
                 resp = [round(p / count, 1) if count else 0.0 for p in plain]
             self.points.append([t, tps, tpm, errors, users, count, *resp])
+            self.pdb_points.append([t, *shares])
         self._next_t = max(self._next_t, end + 1)
 
     def view(self, after: int | None = None, live: bool = False) -> dict[str, Any]:
@@ -206,9 +213,11 @@ class RunStats:
             self.total_until(min(int(time.time()) - LAG_S, last) if live else last)
         names = self.names
         pts = self.points if after is None else [p for p in self.points if p[0] > after]
+        by = self.pdb_points if after is None else [p for p in self.pdb_points if p[0] > after]
         return {"names": names, "labels": {k: TXN_LABELS.get(k, k) for k in names},
                 "columns": ["t", "tps", "tpm", "errors", "users", "pdbs", *names], "points": pts,
-                "pdbs": sum(1 for ps in self.pdbs.values() if ps.samples)}
+                "pdbs": sum(1 for ps in self.pdbs.values() if ps.samples),
+                "by_pdb": {"names": list(self.pdbs), "points": by}}
 
 
 def from_run_dir(run_dir: Path, items: list[dict[str, Any]]) -> RunStats:

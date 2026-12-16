@@ -22,7 +22,12 @@ export function useStats(path: string | null, live: boolean) {
       try {
         const r = await api.stats(path, last);
         if (cancelled) return;
-        acc = acc && last !== undefined ? { ...r, points: acc.points.concat(r.points) } : r;
+        acc = acc && last !== undefined
+          ? {
+              ...r, points: acc.points.concat(r.points),
+              by_pdb: r.by_pdb && { names: r.by_pdb.names, points: (acc.by_pdb?.points ?? []).concat(r.by_pdb.points) },
+            }
+          : r;
         if (acc.points.length) last = acc.points[acc.points.length - 1][0];
         setStats(acc);
         setError(null);

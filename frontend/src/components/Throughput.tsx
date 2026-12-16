@@ -4,6 +4,7 @@ import { useStats } from "../hooks/useStats";
 import { clock, column, fmtNum, mean } from "../lib/chart";
 import { Kpi, Kpis } from "./Kpi";
 import LineChart from "./LineChart";
+import StackChart, { type Layer } from "./StackChart";
 
 type Metric = "tps" | "tpm" | "users" | "errors";
 const METRICS: { key: Metric; label: string; title: string }[] = [
@@ -12,6 +13,9 @@ const METRICS: { key: Metric; label: string; title: string }[] = [
   { key: "users", label: "Users", title: "Active sessions" },
   { key: "errors", label: "Errors", title: "Failed transactions per second" },
 ];
+const UNITS: Record<Metric, string> = { tps: "TPS", tpm: "TPM", users: "Sessions", errors: "Errors/s" };
+const SLOTS = 8;                // categorical colours; a 9th PDB and later fold into "Other"
+
 const WINDOWS: { s: number; label: string }[] = [{ s: 0, label: "All" }, { s: 900, label: "15 min" }, { s: 300, label: "5 min" }];
 const TABLE_ROWS = 60;
 
@@ -71,6 +75,20 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
   const resp = stats.names.filter((n) => points.some((p) => (p[columns.indexOf(n)] ?? 0) > 0));
   const idle = stats.names.filter((n) => !resp.includes(n));
   const m = METRICS.find((x) => x.key === metric)!;
+  const t = useMemo(() => shown.map((p) => p[0]), [shown]);
+  const layers = useMemo(() => chartLayers(stats, shown, metric, !pdb), [stats, shown, metric, pdb]);
+  const overlay = useMemo(() => metric === "tps"
+    ? { label: "1-min average", values: trailingMean(column(columns, points, "tps"), 60).slice(points.length - shown.length) }
+    : undefined, [metric, columns, points, shown.length]);
+  const values = col(metric).map((p) => p[1]);
+  const busy = values.filter((v) => v > 0);
+  const meta = [
+    `peak ${fmtNum(Math.max(0, ...values))}`,
+    `average ${fmtNum(mean(busy))}${metric === "errors" ? "" : " while running"}`,
+    layers.length > 1 ? `stacked by PDB${layers.length === SLOTS && (stats.by_pdb?.names.length ?? 0) > SLOTS ? ", 8th and later as Other" : ""}`
+      : pdb ? "" : "all PDBs added up",
+    "1-s samples",
+  ].filter(Boolean).join(" · ");
 
   return (
     <>
@@ -102,13 +120,22 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
         <StatsTable stats={stats} names={resp} />
       ) : (
         <>
-          <div className="chart-title small muted">{m.title}{pdb ? "" : ", all PDBs added up"}</div>
-          <LineChart data={col(metric)} label={m.label} offset={off} domain={domain} height={compact ? 150 : 200}
-                     kind={metric === "errors" ? "bars" : "line"} color={metric === "errors" ? "var(--critical)" : "var(--s1)"} />
+          <div className="chart-head">
+            <h3>{m.title}</h3>
+            <span className="sub">{meta}</span>
+          </div>
+          {metric === "errors" ? (
+            <LineChart data={col(metric)} label={m.label} offset={off} domain={domain} height={compact ? 150 : 210}
+                       kind="bars" color="var(--critical)" />
+          ) : (
+            <StackChart t={t} layers={layers} overlay={overlay} unit={UNITS[metric]} label={m.title} offset={off}
+                        domain={domain} height={compact ? 170 : 240} />
+          )}
           {resp.length > 0 && (
             <>
-              <div className="chart-title small muted" style={{ marginTop: 10 }}>
-                Average response time by transaction (ms){pdb ? "" : ", weighted by each PDB's TPS"}
+              <div className="chart-head" style={{ marginTop: 14 }}>
+                <h3>Average response time by transaction</h3>
+                <span className="sub">ms{pdb ? "" : " · weighted by each PDB's TPS"}</span>
               </div>
               <div className="multiples">
                 {resp.map((n) => {
@@ -133,6 +160,44 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
       )}
     </>
   );
+}
+
+/** Mean of the samples of the last `span` seconds at each sample (fewer at the start of the run, not zeros). */
+function trailingMean(series: [number, number][], span: number): number[] {
+  const out: number[] = [];
+  let lo = 0, sum = 0;
+  for (let i = 0; i < series.length; i++) {
+    sum += series[i][1];
+    while (series[lo][0] <= series[i][0] - span) sum -= series[lo++][1];
+    out.push(sum / (i - lo + 1));
+  }
+  return out;
+}
+
+/**
+ * The layers of the main chart: for the whole run's TPS with two or more PDBs, one layer per PDB (in the order the
+ * PDBs started, so a PDB keeps its colour while the run goes on; the 8th and later add up into "Other"); otherwise
+ * the one measure.
+ */
+function chartLayers(stats: Stats, shown: number[][], metric: Metric, wholeRun: boolean): Layer[] {
+  const by = stats.by_pdb;
+  if (metric === "tps" && wholeRun && by && by.names.length > 1 && by.points.length) {
+    const rows = new Map(by.points.map((r) => [r[0], r]));
+    const own = by.names.length > SLOTS ? SLOTS - 1 : by.names.length;
+    const layers: Layer[] = by.names.slice(0, own).map((n, k) => ({
+      key: n, label: n, color: `var(--s${k + 1})`, values: shown.map((p) => rows.get(p[0])?.[k + 1] ?? 0),
+    }));
+    if (by.names.length > own) {
+      layers.push({
+        key: "__other", label: `Other (${by.names.length - own} PDBs)`, color: "var(--other)",
+        values: shown.map((p) => (rows.get(p[0]) ?? []).slice(own + 1).reduce((a, b) => a + b, 0)),
+      });
+    }
+    return layers;
+  }
+  const i = stats.columns.indexOf(metric);
+  return [{ key: metric, label: METRICS.find((x) => x.key === metric)!.label, color: "var(--s1)",
+            values: shown.map((p) => p[i] ?? 0) }];
 }
 
 function StatsTable({ stats, names }: { stats: Stats; names: string[] }) {

@@ -75,6 +75,11 @@ def test_totals_add_pdbs_and_hold_a_late_or_missing_second():
     #           tps tpm   err users pdbs resp(weighted by TPS)
     assert rows == [[40, 2400, 0, 4, 2, 2.5], [40, 3000, 1, 4, 2, 3.0], [40, 5400, 2, 4, 2, 3.5]]
     assert rs.view(after=v["points"][1][0])["points"] == v["points"][2:]
+    # each PDB's share of the TPS, in the same seconds (B's held sample still counts at 10:00:01)
+    assert v["by_pdb"]["names"] == ["A", "B"]
+    assert [p[1:] for p in v["by_pdb"]["points"]] == [[10, 30], [10, 30], [10, 30]]
+    assert [p[0] for p in v["by_pdb"]["points"]] == [p[0] for p in v["points"]]
+    assert rs.view(after=v["points"][1][0])["by_pdb"]["points"] == v["by_pdb"]["points"][2:]
 
 
 def test_stats_api_live_and_after_the_run(sim_settings):

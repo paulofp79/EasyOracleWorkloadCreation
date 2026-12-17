@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, fileUrl, type ItemState, type RunItem } from "../api/client";
 import Artifacts from "../components/Artifacts";
+import FailureDetails from "../components/FailureDetails";
 import { Kpi, Kpis } from "../components/Kpi";
 import Leftovers from "../components/Leftovers";
 import LogViewer from "../components/LogViewer";
@@ -105,6 +106,10 @@ function Drawer({ runId, runType, item, live, onClose }: {
         <p className="small"><a href={fileUrl(runId, `${item.pdb}-results.xml`)} target="_blank" rel="noreferrer">
           Swingbench result file ({item.pdb}-results.xml)</a></p>
       )}
+      {runType === "workload" && (item.failed_txns || item.error_count) ? (
+        <FailureDetails runId={runId} pdb={item.pdb} live={live && !DONE.includes(item.state)}
+                        stamp={`${item.state}-${item.exit_code ?? ""}`} />
+      ) : null}
       {runType === "workload" && (item.started_at || live) && (
         <Throughput runId={runId} pdb={item.pdb} live={live && !DONE.includes(item.state)} compact />
       )}

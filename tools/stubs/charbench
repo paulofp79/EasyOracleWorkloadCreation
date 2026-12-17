@@ -36,6 +36,9 @@ RESULTS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <NumberOfUsers>%(users)d</NumberOfUsers>
         <BenchmarkRunTime>%(rt)s</BenchmarkRunTime>
     </Configuration>
+    <TransactionResults>
+%(txn_results)s
+    </TransactionResults>
 </Results>
 """
 
@@ -134,6 +137,11 @@ def main():
             errors += 1
             sim.out("java.sql.SQLException: ORA-00942: table or view does not exist")
         active_users = min(users, max(1, int(users * ramp)))
+        if scen == "silent_errors" and time.time() - start >= total - 2 * interval:
+            # Sessions cut off while charbench stops the users: counted, nothing printed.
+            failed = 4
+            errors += 4
+            active_users = max(1, users // 2)
         if scen == "rampup_error":
             # Swingbench 2.7: one New Order fails while the users log on; charbench prints the first
             # error in full, suppresses the rest and counts it in the next row's Errors column.
@@ -167,9 +175,26 @@ def main():
                                     "run_time": "%d:%02d:%02d" % (nominal // 3600, nominal % 3600 // 60, nominal % 60),
                                     "done": int(avg * nominal), "failed": errors, "tps": avg,
                                     "maxrate": max(samples) * 60 if samples else 0, "when": started_at, "cs": cs,
-                                    "bench": bench})
+                                    "bench": bench, "txn_results": txn_results(scen, int(avg * nominal), errors,
+                                                                               [i for _, i in txns] or TXNS)})
     child.kill()
     return 1 if scen == "exit1" else 0
+
+
+TXNS = ["Customer Registration", "Update Customer Details", "Browse Products", "Order Products",
+        "Process Orders", "Browse Orders", "Sales Rep Query", "Warehouse Query", "Warehouse Activity Query"]
+FAILING = {"rampup_error": "Order Products", "errors": "Browse Products", "silent_errors": "Process Orders"}
+
+
+def txn_results(scen, done, errors, names=TXNS):
+    """Per-transaction results, one Result element per transaction type of the config (shortened)."""
+    out = []
+    for name in names:
+        failed = errors if FAILING.get(scen) == name else 0
+        out.append('        <Result id="%s">\n            <TransactionCount>%d</TransactionCount>\n'
+                   '            <FailedTransactionCount>%d</FailedTransactionCount>\n        </Result>'
+                   % (name, done // len(names), failed))
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,8 @@
-"""Create and drop PDBs (create_pdbs.sh). Both run strictly one PDB at a time and stop at the first failure.
+"""Create and drop PDBs (create_pdbs.sh). Both stop at the first failure.
+
+Dropping runs strictly one PDB at a time. Creating runs `parallel` PDBs at a time (default 1, as the script):
+a sliding window where a new CREATE starts as soon as one finishes; after a failure no new PDB starts and the
+ones already running are allowed to finish.
 
 Dropping is guarded twice: the request must carry confirm_text == "DELETE" and a confirm_token that
 the plan computed from the exact (name, con_uid) list of PDBs to drop (and, for a standalone drop, whether
@@ -8,6 +12,7 @@ the run is blocked and nothing is dropped.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import shlex
 from pathlib import Path
@@ -76,9 +81,10 @@ class CreatePdbs(Operation):
     type = "create"
     PARAMS = {"prefix": "prefix", "first": "pdb_number", "last": "pdb_number", "rac_cdb": "boolean",
               "use_wallet": "boolean", "log_dir": "abs_path", **REMOTE_CONN}
-    OPTIONAL = {"existing_action": "existing_action", "confirm_text": "confirm_delete", "confirm_token": "confirm_token"}
+    OPTIONAL = {"existing_action": "existing_action", "confirm_text": "confirm_delete", "confirm_token": "confirm_token",
+                "parallel": "positive_int"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "create_first", "last": "create_last", "rac_cdb": "rac_cdb",
-                        "log_dir": "log_dir", **REMOTE_CONN_DEFAULTS}   # use_wallet deliberately has no default
+                        "parallel": "create_parallel", "log_dir": "log_dir", **REMOTE_CONN_DEFAULTS}   # use_wallet deliberately has no default
     SECRETS = {"pdb_admin_password": "quoted_password", "wallet_password": "quoted_password",
                "sys_password": "password"}
 
@@ -103,6 +109,10 @@ class CreatePdbs(Operation):
             if errs:
                 raise v.ValidationError(errs)
 
+    @property
+    def parallel(self) -> int:
+        return int(self.params.get("parallel", 1))
+
     def equivalent_command(self) -> str:
         p = self.params
         env = [f"USE_WALLET={str(p['use_wallet']).lower()}", f"FIRST={p['first']}", f"LAST={p['last']}",
@@ -121,6 +131,8 @@ class CreatePdbs(Operation):
         action = p.get("existing_action")
         if action:
             cmd += f"   # answer {action[0].upper()} when asked about existing PDBs"
+        if self.parallel > 1:
+            cmd += f"   # app: {self.parallel} PDBs at a time (the script creates one at a time)"
         return cmd
 
     async def plan(self) -> dict[str, Any]:
@@ -134,7 +146,7 @@ class CreatePdbs(Operation):
             warnings.append(f"{len(existing)} PDB(s) of the range already exist: choose drop and recreate, "
                             "skip, or abort")
         return {
-            "type": self.type, "pdbs": pdbs, "count": len(pdbs),
+            "type": self.type, "pdbs": pdbs, "count": len(pdbs), "parallel": self.parallel,
             "existing": [{"name": e, "con_uid": live[e][0], "rw_instances": live[e][1]} for e in existing],
             "to_create": len(pdbs) - (len(existing) if p.get("existing_action") == "skip" else 0),
             "drop_token": drop_token(existing, live) if existing else None,
@@ -187,39 +199,60 @@ class CreatePdbs(Operation):
         ctx.update_run(phase="create")
         conn = ctx.op.sysdba()
         wallet = ctx.op.secrets.get("wallet_password") if p["use_wallet"] else None
-        total = len(pdbs) - len(skip)
-        ctx.log(f"creating {total} PDB(s) one at a time ({'RAC' if p['rac_cdb'] else 'single instance'}, "
+        targets = [x for x in pdbs if x not in skip]
+        total = len(targets)
+        par = self.parallel
+        ctx.log(f"creating {total} PDB(s) " + ("one at a time" if par == 1 else f"up to {par} at a time") +
+                f" ({'RAC' if p['rac_cdb'] else 'single instance'}, "
                 f"TDE master key: {'yes' if p['use_wallet'] else 'no'})")
-        for i, pdb in enumerate(pdbs, start=1):
-            if pdb in skip:
-                continue
-            if ctx.cancelled:
+        sem = asyncio.Semaphore(par)
+        failed: list[str] = []
+
+        async def create_one(pdb: str) -> None:
+            try:
+                ctx.set_item(pdb, state="running", started_at=utcnow(), ended_at=None, detail="creating and opening")
+                r = await ctx.runner.run(
+                    conn.argv(), stdin_text=conn.stdin(
+                        create_pdb_sql(pdb, ctx.op.secrets["pdb_admin_password"], p["rac_cdb"], wallet)),
+                    log_path=ctx.run_dir / f"{pdb}-create.log",
+                    on_start=lambda res: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid,
+                                                      proc_starttime=res.starttime))
+                if r.cancelled:
+                    ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped while creating",
+                                 exit_code=r.exit_code)
+                    return
+                logon = conn.logon_failure(r.output)
+                if r.exit_code != 0 or logon:
+                    err = logon or first_error(r.output) or f"sqlplus exited with code {r.exit_code}"
+                    ctx.set_item(pdb, state="failed", ended_at=utcnow(), exit_code=r.exit_code, detail=err)
+                    if not failed:
+                        ctx.update_run(message=f"PDB setup failed for {pdb}: {err}. Stopped; see {pdb}-create.log.")
+                    failed.append(pdb)
+                    ctx.log(f"create failed for {pdb}: {err}")
+                    return
+                done = "created, opened on all instances" if p["rac_cdb"] else "created, opened, state saved"
+                replaced = pdb in existing and action == "drop"
+                ctx.set_item(pdb, state="ok", ended_at=utcnow(), exit_code=0,
+                             detail=("dropped and recreated: " if replaced else "") + done +
+                             (", TDE master key set" if wallet is not None else ""))
+                summary["created"] += 1
+                ctx.log(f"[PDB {pdb[-3:]}; range {p['first']}-{p['last']}] finished {pdb}")
+            finally:
+                sem.release()
+
+        tasks: list[asyncio.Task] = []
+        for pdb in targets:
+            await sem.acquire()                     # wait for a free slot
+            if ctx.cancelled or failed:
+                sem.release()
+                if failed:
+                    ctx.log("a create failed; not starting any more PDBs")
                 break
-            ctx.set_item(pdb, state="running", started_at=utcnow(), ended_at=None, detail="creating and opening")
-            r = await ctx.runner.run(
-                conn.argv(), stdin_text=conn.stdin(
-                    create_pdb_sql(pdb, ctx.op.secrets["pdb_admin_password"], p["rac_cdb"], wallet)),
-                log_path=ctx.run_dir / f"{pdb}-create.log",
-                on_start=lambda res, pdb=pdb: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid,
-                                                           proc_starttime=res.starttime))
-            if r.cancelled:
-                ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped while creating",
-                             exit_code=r.exit_code)
-                break
-            logon = conn.logon_failure(r.output)
-            if r.exit_code != 0 or logon:
-                err = logon or first_error(r.output) or f"sqlplus exited with code {r.exit_code}"
-                ctx.set_item(pdb, state="failed", ended_at=utcnow(), exit_code=r.exit_code, detail=err)
-                ctx.update_run(message=f"PDB setup failed for {pdb}: {err}. Stopped; see {pdb}-create.log.")
-                ctx.log(f"create failed for {pdb}: {err}")
-                return "failed", summary
-            done = "created, opened on all instances" if p["rac_cdb"] else "created, opened, state saved"
-            replaced = pdb in existing and action == "drop"
-            ctx.set_item(pdb, state="ok", ended_at=utcnow(), exit_code=0,
-                         detail=("dropped and recreated: " if replaced else "") + done +
-                         (", TDE master key set" if wallet is not None else ""))
-            summary["created"] += 1
-            ctx.log(f"[PDB {pdb[-3:]}; range {p['first']}-{p['last']}] finished {pdb}")
+            tasks.append(asyncio.create_task(create_one(pdb)))
+        await asyncio.gather(*tasks)
+        if failed:
+            summary["skipped"] = len(skip)
+            return "failed", summary
         summary["skipped"] = len(skip)
         status = "ok" if summary["created"] == total and not ctx.cancelled else "failed"
         return status, summary

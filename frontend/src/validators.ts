@@ -46,6 +46,7 @@ export const RULES: Record<string, Rule> = {
       || x.split(":")[0].endsWith("_000"));
     return bad === undefined ? null : `${JSON.stringify(bad)} is not an entry like PDBPP_001:SOE or PDBPP_001:BATCH1_SOE`;
   },
+  benchmark: (v) => (v === "soe" || v === "stresstest" ? null : "must be soe or stresstest"),
   cdb_connect: (v) => (v === "local" || v === "remote" ? null : "must be local or remote"),
   cdb_service: (v) => (v == null ? null : re(/^[A-Za-z0-9._-]*$/, "may contain only letters, digits, '.', '_' and '-'")(v)),
   existing_action: (v) => (v === "drop" || v === "skip" || v === "abort" ? null : "must be drop, skip or abort"),

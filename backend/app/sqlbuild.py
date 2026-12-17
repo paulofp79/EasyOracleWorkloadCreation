@@ -98,13 +98,30 @@ EXIT
 """
 
 
-def check_sql(soe_password: str, connect: str, user: str = "soe", owner: str = "") -> str:
+STRESS_CHECK_PRIVS = ("CREATE TABLE", "CREATE ANY TABLE")
+
+
+def check_sql(soe_password: str, connect: str, user: str = "soe", owner: str = "", benchmark: str = "soe") -> str:
     """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check.
 
     owner: schema owner when another user (e.g. SOE_APP) logs in. The core tables are then counted among
     the owner's tables that user can see (ALL_TABLES lists only tables it holds a privilege on), and a
     SOE_RESOLVE| line says whether the names Swingbench uses without a schema prefix (CUSTOMERS, then the
-    ORDERENTRY package) resolve for it, through synonyms or a CURRENT_SCHEMA set at logon."""
+    ORDERENTRY package) resolve for it, through synonyms or a CURRENT_SCHEMA set at logon.
+
+    benchmark="stresstest": the last field counts CREATE TABLE privileges instead of SOE tables, because
+    the Stress Test drops and creates its own table (stressTestTable) when charbench starts (owner is
+    then ignored: the table goes in the login user's schema)."""
+    if benchmark == "stresstest":
+        privs = ",".join(f"'{t}'" for t in STRESS_CHECK_PRIVS)
+        return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+CONNECT {user}/"{soe_password}"@{connect}
+SELECT '{SOE_CHECK_TOKEN}' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM session_privs WHERE privilege IN ({privs})) FROM dual;
+EXIT
+"""
     tables = ",".join(f"'{t}'" for t in SOE_CORE_TABLES)
     if not owner:
         return f"""WHENEVER SQLERROR EXIT FAILURE

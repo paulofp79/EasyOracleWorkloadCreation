@@ -224,3 +224,69 @@ def test_wrapped_package_says_why_there_is_no_statement(sim_settings):
     rl = (Path(r["run_dir"]) / "run.log").read_text()
     assert ("PDBPP_017: could not read the source of SOE.ORDERENTRY line 534: package body SOE.ORDERENTRY "
             "is wrapped (installed obfuscated); the source of line 534 cannot be read") in rl
+
+
+# ---- Stress Test benchmark -------------------------------------------------------------------
+def stress_params(c, **extra):
+    prof = c.get("/api/profiles/active").json()["params"]
+    return {"benchmark": "stresstest", "config_xml": prof["stress_config_xml"],
+            "disable_txns": prof["stress_disable_txns"], **extra}
+
+
+def test_stress_test_runs_without_soe_tables(sim_settings):
+    """PDBPP_013 has the user but no SOE tables: SOE fails its check, the Stress Test runs there."""
+    fast(sim_settings)
+    with TestClient(create_app(sim_settings)) as c:
+        soe = run(c, {"first": 12, "last": 14})
+        r = run(c, stress_params(c, first=12, last=14, disable_txns="D"))
+    assert soe["status"] == "blocked"
+    assert r["status"] == "ok", r["message"]
+    assert r["counts"] == {"ok": 3}
+    assert r["params"]["benchmark"] == "stresstest"
+    rec = json.loads((Path(sim_settings.sim_state).parent / "charbench-args" / "PDBPP_013.json").read_text())
+    argv = rec["argv"]
+    assert argv[argv.index("-c") + 1].endswith("Stress_Test.xml") and argv[argv.index("-di") + 1] == "D"
+    res = (Path(r["run_dir"]) / "PDBPP_013-results.xml").read_text()
+    assert "<BenchmarkName>Stress Test</BenchmarkName>" in res
+
+
+def test_stress_plan_checks_config_and_disabled_names(client):
+    def plan(**params):
+        return client.post("/api/runs", json={"type": "workload", "params": {"first": 1, "last": 2, **params},
+                                              "dry_run": True}).json()["plan"]
+    ok = plan(**stress_params(client))
+    assert not ok["blocked"] and ok["benchmark"] == "stresstest"
+    assert any("stressTestTable" in w for w in ok["warnings"])
+    assert "-di" not in ok["command_preview"] and "Stress_Test.xml" in ok["command_preview"]
+    assert "# app: Stress Test" in ok["equivalent_command"]
+    bad_di = plan(**stress_params(client, disable_txns="SQ,WQ,WA"))
+    assert bad_di["blocked"]
+    assert any("SQ,WQ,WA are not in Stress_Test.xml (it has I,S,U,D)" in w for w in bad_di["warnings"])
+    mismatch = plan(benchmark="soe", config_xml=stress_params(client)["config_xml"], disable_txns="")
+    assert mismatch["blocked"] and any("is a Stress Test config, but the benchmark is Order Entry" in w
+                                       for w in mismatch["warnings"])
+    soe = plan()
+    assert not soe["blocked"] and soe["benchmark"] == "soe"
+    assert not any("stressTestTable" in w for w in soe["warnings"])
+    assert client.post("/api/runs", json={"type": "workload", "params": {"first": 1, "last": 2, "benchmark": "tpcc"},
+                                          "dry_run": True}).status_code == 422
+
+
+def test_stress_mismatch_blocks_execution(client):
+    rid = start(client, {"first": 1, "last": 2, **stress_params(client, disable_txns="WA")})
+    r = wait(client, rid)
+    assert r["status"] == "blocked" and "WA are not in Stress_Test.xml" in r["message"]
+
+
+def test_stress_connection_check(sim_settings):
+    fast(sim_settings)
+    with TestClient(create_app(sim_settings)) as c:
+        rid = c.post("/api/runs", json={"type": "check", "params": {"first": 12, "last": 14, "check_timeout": 1,
+                                                                     "benchmark": "stresstest"},
+                                        "secrets": {"soe_password": PW}}).json()["run_id"]
+        r = wait(c, rid)
+        soe_id = c.post("/api/runs", json={"type": "check", "params": {"first": 12, "last": 14, "check_timeout": 1},
+                                           "secrets": {"soe_password": PW}}).json()["run_id"]
+        soe = wait(c, soe_id)
+    assert r["status"] == "ok", r["message"]
+    assert soe["status"] == "failed"

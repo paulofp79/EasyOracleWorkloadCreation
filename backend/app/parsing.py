@@ -44,12 +44,14 @@ class CheckResult:
 
 
 def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int,
-                run_as: str = "", owner: str = "SOE") -> CheckResult:
+                run_as: str = "", owner: str = "SOE", benchmark: str = "soe") -> CheckResult:
     """Same decision as check_pdb() in run_charbench_all_pdbs.sh.
 
     run_as: the user that logged in when it is not the schema owner (see sqlbuild.check_sql): it must see
     the owner's core tables and resolve CUSTOMERS without a schema prefix; not resolving the ORDERENTRY
-    package only gives a warning, because client-side configurations do not call it."""
+    package only gives a warning, because client-side configurations do not call it.
+
+    benchmark="stresstest": the last field counts CREATE TABLE privileges instead of SOE tables."""
     lines = output.splitlines()
     line = next((ln for ln in lines if ln.startswith(SOE_CHECK_TOKEN)), None)
     if line is not None:
@@ -58,6 +60,11 @@ def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, t
         con, inst, ntab = (re.sub(r"\s", "", p) for p in parts[1:4])
         if con.upper() != pdb.upper():
             return CheckResult("FAIL", _clean(f"connected to container {con}, expected {pdb}"))
+        if benchmark == "stresstest":
+            if not ntab.isdigit() or ntab == "0":
+                who = run_as or "user"
+                return CheckResult("FAIL", _clean(f"{who} cannot create tables (the Stress Test creates stressTestTable)"))
+            return CheckResult("OK", _clean(inst), inst)
         if ntab != "4":
             if run_as:
                 return CheckResult("FAIL", _clean(f"{run_as} sees {ntab}/4 core tables of {owner}: {owner} is not "

@@ -137,6 +137,27 @@ the root, run when the page opens and again on **Refresh** (not on auto-refresh)
 PDBs open on the instance the query runs on: a PDB that is mounted, or open only on another RAC instance,
 shows `n/a`. `—` means the PDB is open and has no SOE schema.
 
+## Stress Test workload
+
+Run workload and Check connections have a **Benchmark** choice: *Order Entry (SOE)* (default) or
+*Stress Test* (Swingbench's `Stress_Test.xml`, classes `benchmarks.stresstest.*`).
+
+* The Stress Test does not use the SOE data. When each charbench starts, it **drops and recreates
+  `stressTestTable`** (and index `stbtidx`) in the login schema, then runs inserts, selects, updates
+  and deletes on it. Any PDB where the schema user exists can run it; loading SOE data isn't needed.
+  The table is emptied at every run.
+* The connection check logs in and checks that the user may create tables (`session_privs`), instead
+  of looking for the four SOE tables. Load SOE grants DBA, so a user it created passes.
+* Choosing the benchmark fills **Config XML** and **Disabled transactions** from the profile fields
+  `stress_config_xml` (default `/home/oracle/swingbench/configs/Stress_Test.xml`) and
+  `stress_disable_txns` (default empty). The Stress Test transactions are `I`, `S`, `U` and `D`. The
+  SOE names `SQ,WQ,WA` don't exist there.
+* The plan reads the chosen XML. It blocks the run when a disabled name isn't in the XML, or when
+  the XML doesn't match the chosen benchmark.
+* Compare shows the benchmark of each run and warns when two runs used different benchmarks.
+* With **Run as user** (e.g. `SOE_APP`), the table is created in that user's schema, so the check
+  looks for its CREATE TABLE privilege and skips the SOE table, synonym and customer ID checks.
+
 ## Increasing existing SOE schemas
 
 **Increase SOE** runs, for every picked schema in every PDB of the range (or the PDBs selected on the

@@ -111,3 +111,16 @@ def test_profile_remembers_the_user(client):
     prof = client.get("/api/profiles/active").json()
     assert prof["params"]["workload_user"] == ""
     assert v.profile_params({"params": {"workload_user": "soe_app"}})["workload_user"] == "soe_app"
+
+
+def test_stress_test_as_the_other_user_skips_the_soe_checks(client):
+    """The Stress Test makes its own table in the login schema: no SOE grants, synonyms or ID check needed."""
+    prof = client.get("/api/profiles/active").json()["params"]
+    stress = {"benchmark": "stresstest", "config_xml": prof["stress_config_xml"],
+              "disable_txns": prof["stress_disable_txns"], "run_as_user": "SOE_APP"}
+    p = plan(client, {"first": 31, "last": 31, **stress})
+    assert any("stressTestTable in SOE_APP" in w for w in p["warnings"])
+    run = start(client, {"first": 31, "last": 31, **stress})
+    assert run["status"] == "ok", run["message"]
+    log = (Path(run["run_dir"]) / "connection-check" / "PDBPP_031.log").read_text()
+    assert log.startswith("SOE_CHECK_OK|PDBPP_031|") and "SOE_RESOLVE" not in log and "SOE_IDS" not in log

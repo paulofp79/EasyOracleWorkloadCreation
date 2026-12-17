@@ -25,6 +25,7 @@ from ..logscan import ScanResult, LogScanner, scan_file
 from ..parsing import SourceResult, parse_plsql_source
 from ..redact import MASK
 from ..sqlbuild import plsql_source_sql, run_as_setup_sql
+from ..swingconfig import BENCHMARK_LABELS, ConfigError, read_config, unknown_disabled
 from .base import Operation, PlanError, SysPasswordMissing
 from .check_conn import (CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, NOLOG, TIMEOUT_GRACE, check_summary, connect_for,
                          log_warnings, login_for, run_as_for, run_checks)
@@ -97,9 +98,10 @@ class Workload(Operation):
               "skip_unreachable": "boolean", "users": "positive_int", "runtime": "runtime",
               "charbench_path": "abs_path", "config_xml": "abs_path", "disable_txns": "disable_txns",
               "start_delay": "start_delay"}
-    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "run_as_user": "oracle_user"}
+    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "run_as_user": "oracle_user",
+                "benchmark": "benchmark"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "workload_first", "last": "workload_last",
-                        "schema_prefix": "schema_prefix", "run_as_user": "workload_user",
+                        "schema_prefix": "schema_prefix", "run_as_user": "workload_user", "benchmark": "benchmark",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
                         "check_timeout": "check_timeout", "check_parallel": "check_parallel",
                         "skip_unreachable": "skip_unreachable", "users": "users", "runtime": "runtime",
@@ -127,6 +129,29 @@ class Workload(Operation):
         cfg = Path(p["config_xml"])
         if not (cfg.is_file() and os.access(cfg, os.R_OK)):
             problems.append(f"Cannot read config: {cfg}")
+        else:
+            problems += self.config_problems()
+        return problems
+
+    @property
+    def benchmark(self) -> str:
+        return self.params.get("benchmark", "soe")
+
+    def config_problems(self) -> list[str]:
+        """The config XML must match the chosen benchmark, and every -di name must be one of its transactions."""
+        p = self.params
+        try:
+            cfg = read_config(p["config_xml"])
+        except ConfigError as exc:
+            return [f"Config XML: {exc}"]
+        problems = []
+        if cfg.benchmark != self.benchmark:
+            problems.append(f"{Path(p['config_xml']).name} is a {BENCHMARK_LABELS[cfg.benchmark]} config, but the "
+                            f"benchmark is {BENCHMARK_LABELS[self.benchmark]}: choose the matching benchmark or XML")
+        unknown = unknown_disabled(cfg, p["disable_txns"])
+        if unknown:
+            problems.append(f"Disabled transactions {','.join(unknown)} are not in {Path(p['config_xml']).name} "
+                            f"(it has {','.join(cfg.short_names)})")
         return problems
 
     def load_estimate(self, n: int) -> dict[str, Any]:
@@ -158,12 +183,18 @@ class Workload(Operation):
             text += f"   # app: schema {schema_user(p['schema_prefix'])} (the script always uses SOE)"
         if run_as_for(p):
             text += f"   # app: logs in as {run_as_for(p)} (the script always logs in as the schema owner)"
+        if self.benchmark == "stresstest":
+            text += "   # app: Stress Test (the script's connection check expects SOE tables)"
         return text
 
     async def plan(self) -> dict[str, Any]:
         pdbs = self.targets()
         problems = self.tool_problems()
         warnings = list(problems)
+        if self.benchmark == "stresstest" and not problems:
+            warnings.append(f"Stress Test: charbench drops and recreates stressTestTable in "
+                            f"{login_for(self.params).upper()} in every PDB when it starts; "
+                            "the SOE tables are not used")
         try:
             live = await query_preflight(self.settings, self.params["prefix"], self.sysdba())
         except SysPasswordMissing:
@@ -190,6 +221,7 @@ class Workload(Operation):
             "run_as_user": run_as_for(self.params) or None,
             "run_as_sql": (run_as_setup_sql(run_as_for(self.params), schema_user(self.params.get("schema_prefix", "")))
                            if run_as_for(self.params) else None),
+            "benchmark": self.benchmark,
             "command_preview": display(self.argv(Path(self.params["log_dir"]) / "run-<id>", pdbs[0], MASK)),
             "equivalent_command": self.equivalent_command(),
         }
@@ -209,7 +241,8 @@ class Workload(Operation):
         if run_as_for(p):
             ctx.log(f"logging in as {run_as_for(p)} to run the workload on schema "
                     f"{schema_user(p.get('schema_prefix', ''))}")
-        ctx.log(f"checking SOE connections to {len(pdbs)} PDBs ({pdbs[0]} .. {pdbs[-1]}), "
+        what = "Stress Test" if self.benchmark == "stresstest" else "SOE"
+        ctx.log(f"checking {what} connections to {len(pdbs)} PDBs ({pdbs[0]} .. {pdbs[-1]}), "
                 f"{p['check_parallel']} at a time, timeout {p['check_timeout']}s")
         t0 = time.monotonic()
         fail_state = "skipped" if p["skip_unreachable"] else "failed"
@@ -242,7 +275,8 @@ class Workload(Operation):
         ctx.write_artifact("processes.tsv", "pdb\tpid\tservice\n")
         ctx.write_artifact("status.tsv", "pdb\texit_code\tseconds\n")
         status_rows: list[tuple[str, int | None, int]] = []
-        ctx.log(f"starting {len(good)} workloads: {p['users']} users per PDB, runtime {p['runtime']}")
+        ctx.log(f"starting {len(good)} {BENCHMARK_LABELS[self.benchmark]} workloads: {p['users']} users per PDB, "
+                f"runtime {p['runtime']}")
         stats = ctx.stats = RunStats()              # live throughput charts (GET /api/runs/{id}/stats)
         launched = time.monotonic()
 

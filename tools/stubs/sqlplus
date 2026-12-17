@@ -281,7 +281,11 @@ def run_nolog(sql):
     instances = sim.SCENARIO["cdb"].get("instances", ["inst1"])
     inst = instances[sum(map(ord, pdb)) % len(instances)]
     con = "CDB$ROOT" if scen == "wrong_container" else pdb
-    tables = 4 if (owner in sim.schemas(p) and scen != "no_schema" and access != "no_grants") else 0
+    if re.search(r"FROM\s+session_privs", sql, re.I):
+        # Stress Test check: the schema user exists once Load SOE created it (GRANT DBA = CREATE TABLE).
+        tables = 2 if owner in sim.schemas(p) else 0
+    else:
+        tables = 4 if (owner in sim.schemas(p) and scen != "no_schema" and access != "no_grants") else 0
     sim.out("SOE_CHECK_OK|%s|%s|%d" % (con, inst, tables))
     if "SOE_RESOLVE|" in sql:
         if access == "no_resolve" or tables == 0:

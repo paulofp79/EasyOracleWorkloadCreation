@@ -32,7 +32,9 @@ ROW = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s+(?:\[(\d+)/(\d+)\]|(\d+))\s+(
 DEFAULT_NAMES = ["NCR", "UCD", "BP", "OP", "PO", "BO", "SQ", "WQ", "WA"]
 TXN_LABELS = {"NCR": "New customer", "UCD": "Update customer", "BP": "Browse products", "OP": "Order products",
               "PO": "Process orders", "BO": "Browse orders", "SQ": "Sales query", "WQ": "Warehouse query",
-              "WA": "Warehouse activity"}
+              "WA": "Warehouse activity",
+              # Stress Test (Stress_Test.xml)
+              "I": "Insert", "S": "Select", "U": "Update", "D": "Delete"}
 STARTUP_GRACE = 2     # rows after all users are logged on that still count as start-up
 HOLD_S = 3          # a PDB's last sample still counts this many seconds later
 LAG_S = 2           # live: seconds not totalled yet, so lines that arrive a little late are in

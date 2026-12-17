@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Simulation-mode copy of Swingbench's Stress_Test.xml (no real credentials). -->
+<SwingBenchConfiguration xmlns="http://www.dominicgiles.com/swingbench/config">
+    <Name>Stress Test</Name>
+    <Comment>Simple relational CRUD workload test</Comment>
+    <Connection>
+        <UserName>soe</UserName>
+        <Password>enc(cw4Xx9RgsQA=)</Password>
+        <ConnectString>domsatp</ConnectString>
+        <DriverType>Oracle jdbc Driver</DriverType>
+    </Connection>
+    <Load>
+        <NumberOfUsers>4</NumberOfUsers>
+        <MinDelay>0</MinDelay>
+        <MaxDelay>0</MaxDelay>
+        <QueryTimeout>0</QueryTimeout>
+        <MaxTransactions>0</MaxTransactions>
+        <RunTime>0:0</RunTime>
+        <LogonDelay>0</LogonDelay>
+        <LogOutPostTransaction>false</LogOutPostTransaction>
+        <WaitTillAllLogon>false</WaitTillAllLogon>
+        <TransactionList>
+            <Transaction>
+                <Id>Insert Transaction</Id>
+                <ShortName>I</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.stresstest.StressTestInsert</ClassName>
+                <Weight>15</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Simple Select</Id>
+                <ShortName>S</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.stresstest.StressTestSelect</ClassName>
+                <Weight>40</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Update Transaction</Id>
+                <ShortName>U</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.stresstest.StressTestUpdate</ClassName>
+                <Weight>30</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Delete Transaction</Id>
+                <ShortName>D</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.stresstest.StressTestDelete</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+        </TransactionList>
+    </Load>
+    <Preferences>
+        <StartMode>manual</StartMode>
+        <Output>swingbench</Output>
+        <JumpToEvents>true</JumpToEvents>
+        <TimingsIncludeSleep>false</TimingsIncludeSleep>
+        <TimingsIn>microseconds</TimingsIn>
+        <StatisticsLevel>simple</StatisticsLevel>
+        <OutputFile>results.xml</OutputFile>
+        <AllowedErrorCodes/>
+        <RefreshRate>1</RefreshRate>
+    </Preferences>
+</SwingBenchConfiguration>

@@ -200,6 +200,7 @@ export interface SavedReport { pdb: string; format: ReportFormat; file: string; 
 export interface Comparison {
   a: Partial<Run>; b: Partial<Run>;
   params: { key: string; label: string; a: unknown; b: unknown; differs: boolean }[];
+  warnings?: string[];
   metrics: { key: string; label: string; a: unknown; b: unknown }[];
   pdbs: { pdb: string; a: CompareCell | null; b: CompareCell | null; differs: boolean }[];
   swingbench: {

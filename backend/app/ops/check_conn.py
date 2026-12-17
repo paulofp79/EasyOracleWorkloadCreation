@@ -9,8 +9,9 @@ from typing import Any
 from ..db import utcnow
 from ..engine.runner import ToolNotFound
 from ..naming import pdb_connect_string, run_as_user, schema_user, workload_login
-from ..parsing import IdsResult, parse_check, parse_soe_ids
-from ..sqlbuild import check_sql, soe_ids_sql
+from ..parsing import IdsResult, parse_check, parse_schema_check, parse_soe_ids
+from ..sqlbuild import check_sql, schema_check_sql, soe_ids_sql
+from .. import workloads
 from .base import Operation, PlanError, SysPasswordMissing
 from .inventory import InventoryError, query_preflight
 
@@ -31,12 +32,24 @@ def connect_for(params: dict[str, Any], pdb: str) -> str:
 
 
 def login_for(params: dict[str, Any]) -> str:
-    """User the check and charbench log in as: the run-as user (e.g. SOE_APP) or the schema owner."""
+    """User the check and charbench log in as: the run-as user (e.g. SOE_APP) or the schema owner; for a
+    workload with its own schema (Sales History, TPC-H, ...), that schema's user."""
+    if workloads.family(params.get("benchmark")) == "schema":
+        return schema_owner_for(params)
     return workload_login(params.get("schema_prefix", ""), params.get("run_as_user", ""))
 
 
+def schema_owner_for(params: dict[str, Any]) -> str:
+    """Schema the workload runs on: SOE / <PREFIX>_SOE, or the workload's own schema user."""
+    if workloads.family(params.get("benchmark")) == "schema":
+        return (params.get("workload_schema") or workloads.spec(params.get("benchmark")).user).upper()
+    return schema_user(params.get("schema_prefix", ""))
+
+
 def run_as_for(params: dict[str, Any]) -> str:
-    """The run-as user when it is not the schema owner, else ''."""
+    """The run-as user when it is not the schema owner, else '' (always '' for a workload with its own schema)."""
+    if workloads.family(params.get("benchmark")) == "schema":
+        return ""
     return run_as_user(params.get("schema_prefix", ""), params.get("run_as_user", ""))
 
 
@@ -61,7 +74,21 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
     password = ctx.op.secrets["soe_password"]
     user, run_as, owner = login_for(p), run_as_for(p), schema_user(p.get("schema_prefix", ""))
     benchmark = p.get("benchmark", "soe")
+    fam, wl = workloads.family(benchmark), workloads.spec(benchmark)
+    if fam == "schema":
+        owner = schema_owner_for(p)
     results: dict[str, Any] = {}
+
+    def check_text(pdb: str) -> str:
+        if fam == "schema":
+            return schema_check_sql(password, connect_for(p, pdb), user, wl.objects + wl.optional, wl.data_table)
+        return check_sql(password, connect_for(p, pdb), user, owner if run_as else "", benchmark)
+
+    def decide(pdb: str, r) -> Any:
+        if fam == "schema":
+            return parse_schema_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"], owner, wl.label,
+                                      wl.objects, wl.optional, wl.data_table, wl.setup)
+        return parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"], run_as, owner, benchmark)
 
     async def one(pdb: str) -> None:
         async with sem:
@@ -69,7 +96,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 return
             ctx.set_item(pdb, state="checking", started_at=utcnow())
             r = await ctx.runner.run(
-                NOLOG, stdin_text=check_sql(password, connect_for(p, pdb), user, owner if run_as else "", benchmark),
+                NOLOG, stdin_text=check_text(pdb),
                 log_path=conn_dir / f"{pdb}.log",
                 timeout=p["check_timeout"], timeout_grace=TIMEOUT_GRACE,
                 on_start=lambda res: ctx.set_item(pdb, pid=res.pid, pgid=res.pgid, proc_starttime=res.starttime))
@@ -77,9 +104,9 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                 ctx.set_item(pdb, state="cancelled", ended_at=utcnow(), detail="stopped by the user",
                              exit_code=r.exit_code)
                 return
-            res = parse_check(pdb, r.output, r.exit_code, r.timed_out, p["check_timeout"], run_as, owner, benchmark)
-            warning = None
-            if res.status == "OK" and benchmark == "soe":
+            res = decide(pdb, r)
+            warning = res.warnings
+            if res.status == "OK" and fam == "soe":
                 # Data check: random customer IDs that have no row make New Order fail with ORA-01403.
                 ids = await soe_ids_check(
                     ctx.runner, password, connect_for(p, pdb), user,
@@ -97,7 +124,7 @@ async def run_checks(ctx, pdbs: list[str], *, ok_state: str = "ok", fail_state: 
                          ended_at=utcnow(), detail=None if res.status == "OK" else res.detail,
                          check_warning=warning)
             ctx.db.upsert_last_check(pdb, res.status, res.detail, res.instance, ctx.run_id,
-                                     schema_user(p.get("schema_prefix", "")), warning=warning)
+                                     owner, warning=warning)
 
     await asyncio.gather(*(one(pdb) for pdb in pdbs))
 
@@ -122,10 +149,19 @@ def check_summary(pdbs: list[str], results: dict[str, Any]) -> dict[str, Any]:
             "warned_more": max(0, len(warned) - SHOW_FAILED)}
 
 
+def requirements(params: dict[str, Any]) -> dict[str, Any]:
+    """What the chosen workload needs in each PDB, for the plan."""
+    wl = workloads.spec(params.get("benchmark"))
+    return {"label": wl.label, "family": wl.family, "schema": schema_owner_for(params), "objects": list(wl.objects),
+            "optional": list(wl.optional), "data_table": wl.data_table, "setup": wl.setup,
+            "setup_sql": wl.setup_sql or None}
+
+
 def log_warnings(ctx, summary: dict[str, Any]) -> None:
     if not summary["warned"]:
         return
-    ctx.log(f"SOE data warning for {summary['warned']} PDB(s) (the workload still runs):")
+    what = "SOE data" if workloads.family(ctx.params.get("benchmark")) == "soe" else "schema"
+    ctx.log(f"{what} warning for {summary['warned']} PDB(s) (the workload still runs):")
     for w in summary["warned_pdbs"]:
         ctx.log(f"  {w['pdb']}: {w['detail']}")
     if summary["warned_more"]:
@@ -135,7 +171,8 @@ def log_warnings(ctx, summary: dict[str, Any]) -> None:
 class CheckConnections(Operation):
     type = "check"
     PARAMS = {**CONNECTION_PARAMS, **CHECK_PARAMS, "first": "pdb_number", "last": "pdb_number"}
-    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "benchmark": "benchmark"}
+    OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "benchmark": "benchmark",
+                "workload_schema": "oracle_user"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "workload_first", "last": "workload_last",
                         "schema_prefix": "schema_prefix", "benchmark": "benchmark",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
@@ -163,6 +200,9 @@ class CheckConnections(Operation):
             text += f"   # app: schema {schema_user(p['schema_prefix'])} (the script always uses SOE)"
         if p.get("benchmark") == "stresstest":
             text += "   # app: Stress Test check (CREATE TABLE privilege; the script checks SOE tables)"
+        elif workloads.family(p.get("benchmark")) == "schema":
+            text += (f"   # app: {workloads.label(p.get('benchmark'))} check of schema {schema_owner_for(p)} "
+                     "(the script checks SOE tables)")
         return text
 
     async def plan(self) -> dict[str, Any]:
@@ -184,15 +224,16 @@ class CheckConnections(Operation):
                         ([f"{len(not_open)} PDB(s) are not open READ WRITE and will fail the check"]
                          if not_open else []),
             "example_connect": connect_for(self.params, pdbs[0]),
-            "schema_user": schema_user(self.params.get("schema_prefix", "")),
+            "schema_user": schema_owner_for(self.params),
             "benchmark": self.params.get("benchmark", "soe"),
+            "requirements": requirements(self.params),
             "equivalent_command": self.equivalent_command(),
         }
 
     async def execute(self, ctx) -> tuple[str, dict[str, Any]]:
         pdbs = self.targets()
         ctx.update_run(phase="check")
-        what = "Stress Test" if self.params.get("benchmark") == "stresstest" else "SOE"
+        what = workloads.label(self.params.get("benchmark"))
         ctx.log(f"checking {what} connections to {len(pdbs)} PDB(s), {self.params['check_parallel']} at a time, "
                 f"timeout {self.params['check_timeout']}s")
         try:

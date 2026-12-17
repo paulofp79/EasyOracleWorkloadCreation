@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
-import { BenchmarkSelect } from "../components/BenchmarkSelect";
+import { BenchmarkSelect, useWorkloads, WorkloadRequirements } from "../components/BenchmarkSelect";
 import { fmtDuration } from "../components/states";
 import { validateParams } from "../validators";
 import { InfoTip } from "../components/InfoTip";
@@ -36,6 +36,8 @@ const FIELDS: [string, string, string, string, string?, string?][] = [
   ["config_xml", "Config XML (-c)", "abs_path", "config_xml"],
   ["log_dir", "Log / run directory", "abs_path", "log_dir"],
 ];
+// Order Entry only: a workload with its own schema logs in as that schema's user.
+const SOE_ONLY = new Set(["schema_prefix", "run_as_user"]);
 const WIDE = new Set(["scan_host", "charbench_path", "config_xml", "log_dir"]);
 
 export default function Workload() {
@@ -45,6 +47,7 @@ export default function Workload() {
   const { data: profiles } = useQuery({ queryKey: ["profiles"], queryFn: api.profiles });
   const profile = profiles?.find((p) => p.is_active);
   const [values, setValues] = useState<Record<string, string> | null>(null);
+  const { data: catalog } = useWorkloads();
   const [skip, setSkip] = useState(false);
   const [password, setPassword] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -58,16 +61,25 @@ export default function Workload() {
       const bf = BENCH_FIELDS[bench] ?? BENCH_FIELDS.soe;
       setValues({ ...Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])),
                   benchmark: bench, config_xml: String(profile.params[bf.config_xml] ?? ""),
-                  disable_txns: String(profile.params[bf.disable_txns] ?? "") });
+                  disable_txns: String(profile.params[bf.disable_txns] ?? ""), workload_schema: "" });
       setSkip(Boolean(profile.params.skip_unreachable));
     }
   }, [profile, values]);
 
-  const spec = useMemo(() => Object.fromEntries(FIELDS.filter(([f]) => !(pdbs && (f === "first" || f === "last")))
-    .map(([f, , rule]) => [f, rule])), [pdbs]);
+  const workload = catalog?.workloads.find((w) => w.id === (values?.benchmark || "soe"));
+  const ownSchema = workload?.family === "schema";
+  const hidden = (f: string) => (pdbs && (f === "first" || f === "last")) || (ownSchema && SOE_ONLY.has(f));
+  const spec = useMemo(() => ({
+    ...Object.fromEntries(FIELDS.filter(([f]) => !hidden(f)).map(([f, , rule]) => [f, rule])),
+    ...(ownSchema ? { workload_schema: "oracle_user" } : {}),
+  }), [pdbs, ownSchema]); // eslint-disable-line react-hooks/exhaustive-deps
   const clientErrors = values ? validateParams(values, spec) : {};
   const errors = { ...serverErrors, ...clientErrors };
-  const params = () => ({ ...values!, skip_unreachable: skip, ...(pdbs ? { pdbs } : {}) });
+  const params = () => {
+    const { workload_schema, schema_prefix, run_as_user, ...rest } = values!;
+    return { ...rest, skip_unreachable: skip, ...(pdbs ? { pdbs } : {}),
+             ...(ownSchema ? { workload_schema } : { schema_prefix, run_as_user }) };
+  };
   const reset = () => { setPlan(null); setHeavyOk(false); setFormError(""); };
   const onError = (e: unknown) => {
     if (e instanceof ApiError && Object.keys(e.errors).length) {
@@ -81,17 +93,24 @@ export default function Workload() {
     onSuccess: (r) => { setPassword(""); navigate(`/runs/${r.run_id}`); }, onError });
 
   if (!values) return <h1>Run workload</h1>;
-  const owner = values.schema_prefix.trim() ? `${values.schema_prefix.trim().toUpperCase()}_SOE` : "SOE";
-  const runAs = values.run_as_user.trim().toUpperCase();
+  const owner = ownSchema
+    ? (values.workload_schema.trim() || workload?.xml_user || workload?.user || "").toUpperCase()
+    : values.schema_prefix.trim() ? `${values.schema_prefix.trim().toUpperCase()}_SOE` : "SOE";
+  const runAs = ownSchema ? "" : values.run_as_user.trim().toUpperCase();
   const loginUser = runAs && runAs !== owner ? runAs : owner;
   const set = (k: string, v: string) => { setValues({ ...values, [k]: v }); reset(); setServerErrors(({ [k]: _x, ...r }) => r); };
   const setBenchmark = (bench: string) => {
-    const bf = BENCH_FIELDS[bench] ?? BENCH_FIELDS.soe;
-    setValues({ ...values, benchmark: bench, config_xml: String(profile?.params[bf.config_xml] ?? ""),
-                disable_txns: String(profile?.params[bf.disable_txns] ?? "") });
+    const bf = BENCH_FIELDS[bench];
+    const w = catalog?.workloads.find((x) => x.id === bench);
+    setValues({ ...values, benchmark: bench,
+                config_xml: bf ? String(profile?.params[bf.config_xml] ?? "") : (w?.path ?? values.config_xml),
+                disable_txns: bf ? String(profile?.params[bf.disable_txns] ?? "") : "",
+                workload_schema: w?.family === "schema" ? (w.xml_user || w.user).toUpperCase() : "" });
     reset();
-    setServerErrors(({ benchmark: _a, config_xml: _b, disable_txns: _c, ...r }) => r);
+    setServerErrors(({ benchmark: _a, config_xml: _b, disable_txns: _c, workload_schema: _d, ...r }) => r);
   };
+  const txnHint = workload?.short_names.length
+    ? `Short names in ${workload.config}: ${workload.short_names.join(",")}; empty = none` : undefined;
   const stress = values.benchmark === "stresstest";
   const load = plan?.load;
   const blockers: string[] = [];
@@ -109,6 +128,8 @@ export default function Workload() {
         all at once, and monitors them live. Logs are scanned for ORA-/TNS-/exception text at the end.
         {stress && <> The Stress Test does not use the SOE data: each charbench drops and recreates{" "}
           <span className="mono">stressTestTable</span> in the schema and runs inserts, selects, updates and deletes on it.</>}
+        {ownSchema && <> {workload?.label} runs on its own schema, not SOE: the connection check verifies that every
+          table, sequence and package it uses exists in each PDB.</>}
       </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         {pdbs && (
@@ -121,8 +142,15 @@ export default function Workload() {
           <legend>Workload</legend>
           <div className="fields">
             <BenchmarkSelect value={values.benchmark} onChange={setBenchmark} />
-            {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
-              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("workload", f)}
+            <WorkloadRequirements id={values.benchmark} schema={owner} />
+            {ownSchema && (
+              <FormField name="workload_schema" label="Schema user" value={values.workload_schema} error={errors.workload_schema}
+                         hint={`Owner of the ${workload?.label} tables; charbench logs in as this user`}
+                         info={FIELD_INFO.workload_schema} onChange={(v) => set("workload_schema", v)} />
+            )}
+            {FIELDS.map(([f, label, , , unit, hint]) => hidden(f) ? null : (
+              <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit}
+                         hint={f === "disable_txns" ? (txnHint ?? hint) : hint} info={infoFor("workload", f)}
                          wide={WIDE.has(f)} onChange={(v) => set(f, v)} />
             ))}
             <div className="field field-check">

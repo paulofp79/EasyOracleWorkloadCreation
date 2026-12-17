@@ -487,14 +487,22 @@
   "benchmark": {
     "valid": [
       "soe",
-      "stresstest"
+      "stresstest",
+      "soe_client",
+      "saleshistory",
+      "tpch_like",
+      "tpcds_tx",
+      "sp_stubs"
     ],
     "invalid": [
       "",
       "SOE",
       "stress",
       "x",
-      true
+      true,
+      "soe_truecache",
+      "sqlbuilder",
+      "Sales_History.xml"
     ]
   }
 }

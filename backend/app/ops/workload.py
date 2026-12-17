@@ -25,10 +25,11 @@ from ..logscan import ScanResult, LogScanner, scan_file
 from ..parsing import SourceResult, parse_plsql_source
 from ..redact import MASK
 from ..sqlbuild import plsql_source_sql, run_as_setup_sql
+from .. import workloads
 from ..swingconfig import BENCHMARK_LABELS, ConfigError, read_config, unknown_disabled
 from .base import Operation, PlanError, SysPasswordMissing
 from .check_conn import (CHECK_PARAMS, CONN_DIR, CONNECTION_PARAMS, NOLOG, TIMEOUT_GRACE, check_summary, connect_for,
-                         log_warnings, login_for, run_as_for, run_checks)
+                         log_warnings, login_for, requirements, run_as_for, run_checks, schema_owner_for)
 from .inventory import InventoryError, query_preflight
 
 HEARTBEAT_LOG_S = 60
@@ -99,7 +100,7 @@ class Workload(Operation):
               "charbench_path": "abs_path", "config_xml": "abs_path", "disable_txns": "disable_txns",
               "start_delay": "start_delay"}
     OPTIONAL = {"pdbs": "pdb_names", "schema_prefix": "schema_prefix", "run_as_user": "oracle_user",
-                "benchmark": "benchmark"}
+                "benchmark": "benchmark", "workload_schema": "oracle_user"}
     PROFILE_DEFAULTS = {"prefix": "prefix", "first": "workload_first", "last": "workload_last",
                         "schema_prefix": "schema_prefix", "run_as_user": "workload_user", "benchmark": "benchmark",
                         "scan_host": "scan_host", "scan_port": "scan_port", "service_suffix": "service_suffix",
@@ -137,17 +138,37 @@ class Workload(Operation):
     def benchmark(self) -> str:
         return self.params.get("benchmark", "soe")
 
+    @property
+    def family(self) -> str:
+        return workloads.family(self.benchmark)
+
+    def resolve_schema(self) -> None:
+        """Workload with its own schema and no schema user given: the UserName of its config XML, else the
+        user its Swingbench wizard creates."""
+        p = self.params
+        if self.family != "schema" or p.get("workload_schema"):
+            return
+        try:
+            user = read_config(p["config_xml"]).user_name
+        except (ConfigError, KeyError):
+            user = ""
+        p["workload_schema"] = (user if user and user.replace("_", "").replace("$", "").replace("#", "").isalnum()
+                                else workloads.spec(self.benchmark).user).upper()
+
     def config_problems(self) -> list[str]:
-        """The config XML must match the chosen benchmark, and every -di name must be one of its transactions."""
+        """The config XML must match the chosen workload, and every -di name must be one of its transactions."""
         p = self.params
         try:
             cfg = read_config(p["config_xml"])
         except ConfigError as exc:
             return [f"Config XML: {exc}"]
         problems = []
-        if cfg.benchmark != self.benchmark:
-            problems.append(f"{Path(p['config_xml']).name} is a {BENCHMARK_LABELS[cfg.benchmark]} config, but the "
-                            f"benchmark is {BENCHMARK_LABELS[self.benchmark]}: choose the matching benchmark or XML")
+        if not cfg.matches(self.benchmark):
+            found = cfg.detected()
+            what = (f"a {BENCHMARK_LABELS[found[0]]} config" if found
+                    else f"a config with classes from {', '.join(sorted(cfg.packages))}")
+            problems.append(f"{Path(p['config_xml']).name} is {what}, but the workload is "
+                            f"{BENCHMARK_LABELS[self.benchmark]}: choose the matching workload or XML")
         unknown = unknown_disabled(cfg, p["disable_txns"])
         if unknown:
             problems.append(f"Disabled transactions {','.join(unknown)} are not in {Path(p['config_xml']).name} "
@@ -185,16 +206,26 @@ class Workload(Operation):
             text += f"   # app: logs in as {run_as_for(p)} (the script always logs in as the schema owner)"
         if self.benchmark == "stresstest":
             text += "   # app: Stress Test (the script's connection check expects SOE tables)"
+        elif self.family == "schema":
+            text += (f"   # app: {BENCHMARK_LABELS[self.benchmark]} as {schema_owner_for(p)} (the script logs in "
+                     "as SOE and checks SOE tables)")
         return text
 
     async def plan(self) -> dict[str, Any]:
+        self.resolve_schema()
         pdbs = self.targets()
         problems = self.tool_problems()
         warnings = list(problems)
+        wl = workloads.spec(self.benchmark)
         if self.benchmark == "stresstest" and not problems:
             warnings.append(f"Stress Test: charbench drops and recreates stressTestTable in "
                             f"{login_for(self.params).upper()} in every PDB when it starts; "
                             "the SOE tables are not used")
+        if self.family == "schema" and not problems:
+            if self.params.get("schema_prefix") or self.params.get("run_as_user"):
+                warnings.append(f"Schema prefix and Run as user only apply to Order Entry: {wl.label} logs in as "
+                                f"{schema_owner_for(self.params)}")
+        warnings += list(wl.notes)
         try:
             live = await query_preflight(self.settings, self.params["prefix"], self.sysdba())
         except SysPasswordMissing:
@@ -216,8 +247,9 @@ class Workload(Operation):
             "blocked": bool(problems), "warnings": warnings, "load": est,
             "runtime_s": run_s, "launch_s": round(self.params["start_delay"] * max(0, est["processes"] - 1), 1),
             "example_connect": connect_for(self.params, pdbs[0]),
-            "schema_user": schema_user(self.params.get("schema_prefix", "")),
+            "schema_user": schema_owner_for(self.params),
             "login_user": login_for(self.params).upper(),
+            "requirements": requirements(self.params),
             "run_as_user": run_as_for(self.params) or None,
             "run_as_sql": (run_as_setup_sql(run_as_for(self.params), schema_user(self.params.get("schema_prefix", "")))
                            if run_as_for(self.params) else None),
@@ -229,6 +261,7 @@ class Workload(Operation):
     # ---- execution ------------------------------------------------------------------------
     async def execute(self, ctx) -> tuple[str, dict[str, Any]]:
         p = self.params
+        self.resolve_schema()
         pdbs = self.targets()
         summary: dict[str, Any] = {}
         problems = self.tool_problems()
@@ -241,7 +274,10 @@ class Workload(Operation):
         if run_as_for(p):
             ctx.log(f"logging in as {run_as_for(p)} to run the workload on schema "
                     f"{schema_user(p.get('schema_prefix', ''))}")
-        what = "Stress Test" if self.benchmark == "stresstest" else "SOE"
+        what = BENCHMARK_LABELS[self.benchmark]
+        if self.family == "schema":
+            ctx.log(f"{what}: logging in as {schema_owner_for(p)}; checking {len(workloads.spec(self.benchmark).objects)}"
+                    " objects it needs in every PDB")
         ctx.log(f"checking {what} connections to {len(pdbs)} PDBs ({pdbs[0]} .. {pdbs[-1]}), "
                 f"{p['check_parallel']} at a time, timeout {p['check_timeout']}s")
         t0 = time.monotonic()

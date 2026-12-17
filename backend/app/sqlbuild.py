@@ -17,6 +17,9 @@ SRC_TOKEN = "SRC|"
 SRC_FN_TOKEN = "SRCFN|"
 SRC_ERR_TOKEN = "SRC_ERR|"
 SRC_INFO_TOKEN = "SRCINFO|"
+SB_MISSING_TOKEN = "SB_MISSING|"
+SB_INVALID_TOKEN = "SB_INVALID|"
+SB_ROWS_TOKEN = "SB_ROWS|"
 SRC_LINES_AFTER = 40       # a multi-line INSERT ... VALUES fits
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
@@ -189,6 +192,45 @@ BEGIN
   EXECUTE IMMEDIATE 'ALTER SESSION SET CURRENT_SCHEMA = {owner}';
 END;
 /
+"""
+
+
+def schema_check_sql(password: str, connect: str, user: str, objects: tuple[str, ...] | list[str],
+                     data_table: str = "") -> str:
+    """Connection check for a workload that is not Order Entry (workloads.CATALOG, family 'schema').
+
+    Logs in as the workload's schema user and looks for every object its transactions use, by name, among the
+    user's own objects (tables, views, sequences, types, packages, synonyms):
+      SOE_CHECK_OK|<container>|<instance>|<objects found>
+      SB_MISSING|<name>        one line per object that does not exist
+      SB_INVALID|<name> <type> one line per package or type that does not compile
+      SB_ROWS|<0 or 1>         whether data_table has a row (ERR text when it cannot be read)
+    Object names come from the catalog (upper-case identifiers), never from user input."""
+    names = [o.upper() for o in objects]
+    in_list = ",".join(f"'{n}'" for n in names) or "NULL"
+    wanted = " UNION ALL ".join(f"SELECT '{n}' n FROM dual" for n in names) or "SELECT NULL n FROM dual WHERE 1 = 0"
+    rows = ""
+    if data_table:
+        rows = f"""SET SERVEROUTPUT ON SIZE UNLIMITED
+DECLARE
+  n NUMBER;
+BEGIN
+  EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM {data_table.upper()} WHERE ROWNUM = 1' INTO n;
+  DBMS_OUTPUT.PUT_LINE('{SB_ROWS_TOKEN}' || n);
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SB_ROWS_TOKEN}ERR ' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
+"""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+CONNECT {user}/"{password}"@{connect}
+SELECT '{SOE_CHECK_TOKEN}' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(DISTINCT object_name) FROM user_objects WHERE object_name IN ({in_list}) AND object_type IN ('TABLE','VIEW','SEQUENCE','TYPE','PACKAGE','SYNONYM','MATERIALIZED VIEW')) FROM dual;
+SELECT '{SB_MISSING_TOKEN}' || w.n FROM ({wanted}) w WHERE w.n NOT IN (SELECT object_name FROM user_objects WHERE object_type IN ('TABLE','VIEW','SEQUENCE','TYPE','PACKAGE','SYNONYM','MATERIALIZED VIEW'));
+SELECT '{SB_INVALID_TOKEN}' || object_name || ' ' || object_type FROM user_objects WHERE object_name IN ({in_list}) AND object_type IN ('PACKAGE','PACKAGE BODY','TYPE','VIEW') AND status <> 'VALID';
+{rows}EXIT
 """
 
 

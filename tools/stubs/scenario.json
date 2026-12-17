@@ -70,6 +70,9 @@
     },
     "PDBPP_043": {
       "workload": "rampup_error"
+    },
+    "PDBPP_047": {
+      "workload": "silent_errors"
     }
   }
 }

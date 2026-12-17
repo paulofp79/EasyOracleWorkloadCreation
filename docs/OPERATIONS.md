@@ -137,6 +137,66 @@ the root, run when the page opens and again on **Refresh** (not on auto-refresh)
 PDBs open on the instance the query runs on: a PDB that is mounted, or open only on another RAC instance,
 shows `n/a`. `—` means the PDB is open and has no SOE schema.
 
+## Stress Test workload
+
+Run workload and Check connections have a **Benchmark** choice: *Order Entry (SOE)* (default) or
+*Stress Test* (Swingbench's `Stress_Test.xml`, classes `benchmarks.stresstest.*`).
+
+* The Stress Test does not use the SOE data. When each charbench starts, it **drops and recreates
+  `stressTestTable`** (and index `stbtidx`) in the login schema, then runs inserts, selects, updates
+  and deletes on it. Any PDB where the schema user exists can run it; loading SOE data isn't needed.
+  The table is emptied at every run.
+* The connection check logs in and checks that the user may create tables (`session_privs`), instead
+  of looking for the four SOE tables. Load SOE grants DBA, so a user it created passes.
+* Choosing the benchmark fills **Config XML** and **Disabled transactions** from the profile fields
+  `stress_config_xml` (default `/home/oracle/swingbench/configs/Stress_Test.xml`) and
+  `stress_disable_txns` (default empty). The Stress Test transactions are `I`, `S`, `U` and `D`. The
+  SOE names `SQ,WQ,WA` don't exist there.
+* The plan reads the chosen XML. It blocks the run when a disabled name isn't in the XML, or when
+  the XML doesn't match the chosen benchmark.
+* Compare shows the benchmark of each run and warns when two runs used different benchmarks.
+* With **Run as user** (e.g. `SOE_APP`), the table is created in that user's schema, so the check
+  looks for its CREATE TABLE privilege and skips the SOE table, synonym and customer ID checks.
+
+## Choosing any Swingbench workload
+
+The **Workload** choice on Run workload and Check connections lists every config XML of
+`swingbench/configs`. The list, and what each workload needs, is in `backend/app/workloads.py`; the
+objects were read from the Swingbench benchmark classes each XML runs. `GET /api/workloads` shows the
+list with what this host has: whether the XML exists, its `UserName`, its transaction short names and
+the `*wizard` tools found next to charbench.
+
+| Workload (XML) | Schema user (default) | Needs in every PDB | Created by |
+| --- | --- | --- | --- |
+| Order Entry (`SOE_Server_Side_V2.xml`, `_V1`, `SOE_Client_Side.xml`, `_AC`) | SOE / `<PREFIX>_SOE` | SOE schema (4 core tables checked, customer ID check); V1/V2 also the ORDERENTRY package | Load SOE (oewizard) |
+| Stress Test (`Stress_Test.xml`) | SOE | CREATE TABLE privilege | nothing (charbench recreates `stressTestTable`) |
+| Sales History (`Sales_History.xml`) | SH | SALES, TIMES, PRODUCTS, CUSTOMERS, CHANNELS, COUNTRIES; SALES has rows | shwizard |
+| TPC-H like queries (`TPCH_Like_Workload.xml`) | TPCH | LINEITEM, ORDERS, CUSTOMER, PART, PARTSUPP, SUPPLIER, NATION, REGION | tpchwizard |
+| TPC-H transactions (`TPCH_Transactions.xml`) | TPCH | CUSTOMER, ORDERS, sequences CUSTOMER_SEQ, ORDERS_SEQ | tpchwizard |
+| TPC-DS like queries (`TPCDS_Like_Workload.xml`) | TPCDS | the 24 TPC-DS tables | tpcdswizard |
+| TPC-DS transactions (`TPCDS_Transactions.xml`) | TPCDS | PKG_TPCDS_TRANSACTIONS and the 7 sales/returns/inventory tables | tpcdswizard |
+| TPC-C like (`TPCC_Transactions.xml`) | TPCC | WAREHOUSE, DISTRICT, CUSTOMER, HISTORY, NEW_ORDER, ORDERS, ORDER_LINE, ITEM, STOCK | the TPC-C wizard |
+| JSON (`JSON_Workload.xml`) | from the XML | SODA collection PASSENGERCOLLECTION, PASSENGER_METADATA (SODA_APP role) | jsonwizard |
+| JSON Social Network (`JSON_Social_Network_Workload.xml`) | from the XML | ARTICLES, PEOPLE, PEOPLE_ARTICLES_ASSOCIATION, ARTICLES_METADATA (ARTICLES_DV optional, 23ai) | its wizard |
+| MovieStream (`MovieStream.xml`) | from the XML | MOVIE, MOVIE_METADATA, 6 CUSTOMER_* tables, 5 sequences, Oracle Text indexes | its wizard |
+| Calling Circle (`Calling_Circle.xml`) | CC | package CCAPPPKG, plus input files ccwizard generates; regenerate them before every run | ccwizard |
+| Stored procedure stubs (`Stored_Procedure_Stubs.xml`) | from the XML | package SWINGBENCH, type INTEGER_RETURN_ARRAY (the page shows SQL that creates both) | that SQL |
+
+Not offered: `SOE_Client_Side_TrueCache.xml` (needs a True Cache instance), the two `*_Sharded.xml`
+(need an Oracle Sharding catalog and shard directors) and `SqlBuilder_Template.xml` (a template).
+
+* For a workload with its own schema, charbench and the connection check log in as **Schema user**
+  (filled from the XML's `UserName`; the password field is that user's). Schema prefix and Run as user
+  only apply to Order Entry.
+* The connection check logs in to every PDB and looks for each object by name among the user's objects.
+  A missing object or a package that does not compile fails the PDB (with the list and the wizard to run);
+  an empty data table or a missing optional object is a warning.
+* Picking a workload fills **Config XML** with the XML of the same name in the directory of the profile's
+  Order Entry config XML, and empties **Disabled transactions** (its hint lists the XML's short names).
+  The plan blocks the run when the XML's transaction classes belong to another workload.
+* The app does not run the other wizards: load those schemas into the PDBs first (the wizard names in
+  the table are the usual ones; the page lists the wizards it finds in `swingbench/bin`).
+
 ## Increasing existing SOE schemas
 
 **Increase SOE** runs, for every picked schema in every PDB of the range (or the PDBs selected on the
@@ -175,6 +235,7 @@ PDBs page):
 | Load blocked: *not open READ WRITE* | Open the listed PDBs (`ALTER PLUGGABLE DATABASE ... OPEN INSTANCES=ALL`) or adjust the range. |
 | Workload blocked by the connection check | Fix the listed PDBs or tick "Skip unreachable PDBs". |
 | Many failed transactions, charbench shows `ORA-01403: no data found` once | New Order picked customer IDs that have no row. The connection check warns "SOE customer IDs sparse: N% …" for these PDBs (PDBs page: filter "Last check warned"). Swingbench draws IDs uniformly from `SOE_MIN/MAX_CUSTOMER_ID` in `ORDERENTRY_METADATA`; gaps come from `customer_seq` (`cache 100000`, lost on instance restart, one block per RAC instance) and are copied into that range by Increase SOE. Fixing the metadata does not help when the gaps are inside the range: reload the schema, and run Increase SOE right after the load, before any workload. |
+| A tile shows `!` with `ORA-01403` (or `ORA-00001 ... ORDER_PK`) at `SOE.ORDERENTRY` line 534, "1 failed transaction of N, all while the users were logging on" | charbench prints only the first error in full: the exception and its `ORA-06512` stack are several matching lines but one failed transaction (the Errors column counts the rest). In Swingbench 2.7's `SOE.ORDERENTRY`, line 534 is `newOrder`'s handler re-raising (`exception when others then ... raise;`); the next frame, line 441, is the statement that failed: the `INSERT INTO orders`. Its values read `customerArray(1)`, the result of `getCustomerDetails(cust_id)`; when that customer does not exist the array is empty and reading element 1 raises ORA-01403. On a schema whose connection check shows no sparse IDs, the customer ID comes from Swingbench's client: its PL/SQL New Order does not load the customer ID range itself and uses shared fields that start at 0 until Browse Products / Browse Orders fill them, so an order placed while the users log on can ask for customer 0. (`ORA-00001 ... ORDER_PK` on the same INSERT comes from `orders_seq.NEXTVAL + inst_id`: on RAC, two instances can produce the same order ID.) The app reads it from the package source ("Failing statement" in the errors card, `error-source/<PDB>.log`). One failure while the users log on does not affect the results; errors that keep growing after start-up need action. To read the source yourself, query `DBA_SOURCE` with `owner = 'SOE'`: `USER_SOURCE` is empty unless you are connected as SOE. |
 | Words like `soe` appear as `********` in logs | The password equals that word; masking errs on the safe side. Use a stronger password. |
 | Run *interrupted* after a restart | The app stopped mid-run; logs are kept. Use **Kill leftovers** if processes are still listed. |
 

@@ -3,6 +3,11 @@
 
 export type Rule = (v: unknown) => string | null;
 
+// Swingbench workloads that can run (backend/app/workloads.py READY_IDS, same order).
+export const WORKLOAD_IDS = ["soe", "soe_v1", "soe_client", "soe_client_ac", "stresstest", "saleshistory",
+  "tpch_like", "tpch_tx", "tpcds_like", "tpcds_tx", "tpcc", "json", "json_social", "moviestream",
+  "callingcircle", "sp_stubs"];
+
 const isNum = (v: unknown): v is number => typeof v === "number";
 
 function text(v: unknown): string | null {
@@ -32,6 +37,8 @@ const PDB_NAME = /^[A-Za-z][A-Za-z0-9_]{0,25}_[0-9]{3}$/;
 export const RULES: Record<string, Rule> = {
   schema_prefix: (v) => (v == null || v === "" || (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,25}$/.test(v)) ? null
     : "must start with a letter and use letters, digits and underscore (max 26), or be empty for SOE"),
+  oracle_user: (v) => (v == null || v === "" || (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/.test(v)) ? null
+    : "must start with a letter and use letters, digits, '_', '$' and '#' (max 128), or be empty for the schema owner"),
   schema_prefixes: (v) => {
     if (!Array.isArray(v) || v.length === 0) return "must be a non-empty list of schema prefixes ('' for SOE)";
     if (v.length > 50) return "at most 50 schemas";
@@ -44,6 +51,7 @@ export const RULES: Record<string, Rule> = {
       || x.split(":")[0].endsWith("_000"));
     return bad === undefined ? null : `${JSON.stringify(bad)} is not an entry like PDBPP_001:SOE or PDBPP_001:BATCH1_SOE`;
   },
+  benchmark: (v) => (typeof v === "string" && WORKLOAD_IDS.includes(v) ? null : "must be a supported Swingbench workload"),
   cdb_connect: (v) => (v === "local" || v === "remote" ? null : "must be local or remote"),
   cdb_service: (v) => (v == null ? null : re(/^[A-Za-z0-9._-]*$/, "may contain only letters, digits, '.', '_' and '-'")(v)),
   existing_action: (v) => (v === "drop" || v === "skip" || v === "abort" ? null : "must be drop, skip or abort"),

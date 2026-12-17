@@ -97,7 +97,10 @@ Large text (logs, SQL*Plus output, results XML) stays on disk in the run dir: `<
    a crash leaves them, and the next start marks the run interrupted (Kill leftovers: M5).
 10. Workload exit codes in `status.tsv` use bash's `128+signal` form (143 after Stop all), like the
     script. Error text is counted live from each charbench's output (tiles flag it while running) and
-    recounted from the log file at the end, which is what `summary.tsv` reports.
+    recounted from the log file at the end, which is what `summary.tsv` reports. Failed transactions
+    are the sum of charbench's per-second Errors column (`failed_txns`). For a PL/SQL error, phase 3
+    reads the raising statement from `ALL_SOURCE` as the schema user (first 5 PDBs, `error-source/`)
+    and stores it with the count in `error_note`.
 
 ## 7. Simulation mode
 
@@ -184,6 +187,7 @@ audit log records the logged-in user as actor.
 * Parameters: `schemas` (rule `schema_prefixes`: list of schema prefixes, `''` = SOE), range or `pdbs`,
   `dup`, `sbutil_parallel`, `parallel` (sliding window of sbutil processes), `keep_going`,
   `sbutil_path`. Profile fields `sbutil_path`, `sbutil_dup` (2), `sbutil_parallel` (32), `grow_parallel` (1).
+- Create PDBs: `parallel` (profile field `create_parallel`, default 1) PDBs are created at a time in a sliding window; after a failure no new PDB starts.
 * Items are (PDB, schema) pairs. With one schema the item is the PDB name; with several it is
   `PDBPP_001:BATCH1_SOE` (tiles show the schema under the number; logs are `PDBPP_001-BATCH1_SOE-*.log`).
 * Per item: login/table check (`check_sql`, 60 s), then sbutil. Pre-flight via SYSDBA as for Load SOE

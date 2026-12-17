@@ -10,11 +10,12 @@ import statistics
 from datetime import datetime
 from typing import Any
 
+from ..swingconfig import BENCHMARK_LABELS
 from . import sbresults
 
 PARAM_KEYS: list[tuple[str, str]] = [
     ("prefix", "Prefix"), ("first", "First"), ("last", "Last"), ("pdbs", "Selected PDBs"),
-    ("schema_prefix", "Schema prefix"),
+    ("benchmark", "Benchmark"), ("schema_prefix", "Schema prefix"), ("run_as_user", "Run as user"),
     ("users", "Users per PDB"), ("runtime", "Runtime"), ("start_delay", "Start delay (s)"),
     ("disable_txns", "Disabled transactions"), ("config_xml", "Config XML"), ("charbench_path", "charbench"),
     ("skip_unreachable", "Skip unreachable"), ("check_timeout", "Check timeout (s)"),
@@ -80,6 +81,8 @@ def _param(run: dict[str, Any], key: str) -> Any:
     val = run["params"].get(key)
     if key == "pdbs":
         return f"{len(val)} selected" if val else "range"
+    if key == "benchmark":
+        return BENCHMARK_LABELS.get(val or "soe", val)      # runs before the option existed were SOE
     return val
 
 
@@ -107,8 +110,12 @@ def compare_runs(a: dict, items_a: list[dict], b: dict, items_b: list[dict]) -> 
         differs = (ca is None or cb is None or ca["state"] != cb["state"] or ca["exit_code"] != cb["exit_code"]
                    or bool(ca["error_count"]) != bool(cb["error_count"]))
         pdbs.append({"pdb": name, "a": ca, "b": cb, "differs": differs})
+    warnings = []
+    if _param(a, "benchmark") != _param(b, "benchmark"):
+        warnings.append(f"The runs used different benchmarks ({_param(a, 'benchmark')} and "
+                        f"{_param(b, 'benchmark')}): their TPS and transaction counts are not comparable.")
     return {
-        "a": _brief(a), "b": _brief(b), "params": params,
+        "a": _brief(a), "b": _brief(b), "params": params, "warnings": warnings,
         "metrics": [{"key": k, "label": label, "a": ma[k], "b": mb[k]} for k, label in METRIC_LABELS],
         "pdbs": pdbs,
         "swingbench": swingbench_info(a, b, sorted(set(by_a) & set(by_b))),

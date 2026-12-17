@@ -12,6 +12,15 @@ SEG_OPEN_TOKEN = "SEGOPEN|"
 SOE_CHECK_TOKEN = "SOE_CHECK_OK|"
 SOE_IDS_TOKEN = "SOE_IDS|"
 SOE_IDS_ERR_TOKEN = "SOE_IDS_ERR|"
+SOE_RESOLVE_TOKEN = "SOE_RESOLVE|"
+SRC_TOKEN = "SRC|"
+SRC_FN_TOKEN = "SRCFN|"
+SRC_ERR_TOKEN = "SRC_ERR|"
+SRC_INFO_TOKEN = "SRCINFO|"
+SB_MISSING_TOKEN = "SB_MISSING|"
+SB_INVALID_TOKEN = "SB_INVALID|"
+SB_ROWS_TOKEN = "SB_ROWS|"
+SRC_LINES_AFTER = 40       # a multi-line INSERT ... VALUES fits
 SOE_CORE_TABLES = ("CUSTOMERS", "ORDERS", "ORDER_ITEMS", "PRODUCT_INFORMATION")
 
 _HEADER = """WHENEVER OSERROR EXIT FAILURE
@@ -92,16 +101,136 @@ EXIT
 """
 
 
-def check_sql(soe_password: str, connect: str, user: str = "soe") -> str:
-    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check."""
+STRESS_CHECK_PRIVS = ("CREATE TABLE", "CREATE ANY TABLE")
+
+
+def check_sql(soe_password: str, connect: str, user: str = "soe", owner: str = "", benchmark: str = "soe") -> str:
+    """run_charbench_all_pdbs.sh check_pdb(): SOE login, container and core-table check.
+
+    owner: schema owner when another user (e.g. SOE_APP) logs in. The core tables are then counted among
+    the owner's tables that user can see (ALL_TABLES lists only tables it holds a privilege on), and a
+    SOE_RESOLVE| line says whether the names Swingbench uses without a schema prefix (CUSTOMERS, then the
+    ORDERENTRY package) resolve for it, through synonyms or a CURRENT_SCHEMA set at logon.
+
+    benchmark="stresstest": the last field counts CREATE TABLE privileges instead of SOE tables, because
+    the Stress Test drops and creates its own table (stressTestTable) when charbench starts (owner is
+    then ignored: the table goes in the login user's schema)."""
+    if benchmark == "stresstest":
+        privs = ",".join(f"'{t}'" for t in STRESS_CHECK_PRIVS)
+        return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+CONNECT {user}/"{soe_password}"@{connect}
+SELECT '{SOE_CHECK_TOKEN}' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM session_privs WHERE privilege IN ({privs})) FROM dual;
+EXIT
+"""
     tables = ",".join(f"'{t}'" for t in SOE_CORE_TABLES)
-    return f"""WHENEVER SQLERROR EXIT FAILURE
+    if not owner:
+        return f"""WHENEVER SQLERROR EXIT FAILURE
 SET DEFINE OFF
 SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
 SET LINESIZE 300 TRIMSPOOL ON
 CONNECT {user}/"{soe_password}"@{connect}
 SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM user_tables WHERE table_name IN ({tables})) FROM dual;
 EXIT
+"""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+SELECT 'SOE_CHECK_OK|' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(*) FROM all_tables WHERE owner = '{owner}' AND table_name IN ({tables})) FROM dual;
+DECLARE
+  n NUMBER;
+  s VARCHAR2(128);
+  a VARCHAR2(128);
+  b VARCHAR2(128);
+  l VARCHAR2(128);
+  pt NUMBER;
+  ob NUMBER;
+BEGIN
+  BEGIN
+    EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM customers WHERE ROWNUM = 1' INTO n;
+  EXCEPTION WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}TABLE|' || SUBSTR(SQLERRM, 1, 150));
+    RETURN;
+  END;
+  BEGIN
+    DBMS_UTILITY.NAME_RESOLVE('ORDERENTRY', 1, s, a, b, l, pt, ob);
+  EXCEPTION WHEN OTHERS THEN
+    DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}PACKAGE|' || SUBSTR(SQLERRM, 1, 150));
+    RETURN;
+  END;
+  DBMS_OUTPUT.PUT_LINE('{SOE_RESOLVE_TOKEN}OK|');
+END;
+/
+EXIT
+"""
+
+
+def run_as_setup_sql(user: str, owner: str) -> str:
+    """What a DBA runs in each PDB (as SYSDBA) so that user can run the Swingbench workload on owner's schema.
+    Shown on the Run workload plan; the app never runs it."""
+    return f"""-- In each PDB, as SYSDBA. {user} must exist (CREATE USER {user} IDENTIFIED BY "..."; GRANT CREATE SESSION TO {user};)
+BEGIN
+  FOR t IN (SELECT table_name FROM dba_tables WHERE owner = '{owner}') LOOP
+    EXECUTE IMMEDIATE 'GRANT SELECT, INSERT, UPDATE, DELETE ON {owner}."' || t.table_name || '" TO {user}';
+  END LOOP;
+  FOR s IN (SELECT sequence_name FROM dba_sequences WHERE sequence_owner = '{owner}') LOOP
+    EXECUTE IMMEDIATE 'GRANT SELECT ON {owner}."' || s.sequence_name || '" TO {user}';
+  END LOOP;
+  FOR p IN (SELECT object_name FROM dba_objects WHERE owner = '{owner}' AND object_type = 'PACKAGE') LOOP
+    EXECUTE IMMEDIATE 'GRANT EXECUTE ON {owner}."' || p.object_name || '" TO {user}';
+  END LOOP;
+END;
+/
+-- Swingbench names tables and the ORDERENTRY package without a schema: resolve them to {owner} at logon.
+CREATE OR REPLACE TRIGGER {user}.set_{owner.lower()}_schema AFTER LOGON ON {user}.SCHEMA
+BEGIN
+  EXECUTE IMMEDIATE 'ALTER SESSION SET CURRENT_SCHEMA = {owner}';
+END;
+/
+"""
+
+
+def schema_check_sql(password: str, connect: str, user: str, objects: tuple[str, ...] | list[str],
+                     data_table: str = "") -> str:
+    """Connection check for a workload that is not Order Entry (workloads.CATALOG, family 'schema').
+
+    Logs in as the workload's schema user and looks for every object its transactions use, by name, among the
+    user's own objects (tables, views, sequences, types, packages, synonyms):
+      SOE_CHECK_OK|<container>|<instance>|<objects found>
+      SB_MISSING|<name>        one line per object that does not exist
+      SB_INVALID|<name> <type> one line per package or type that does not compile
+      SB_ROWS|<0 or 1>         whether data_table has a row (ERR text when it cannot be read)
+    Object names come from the catalog (upper-case identifiers), never from user input."""
+    names = [o.upper() for o in objects]
+    in_list = ",".join(f"'{n}'" for n in names) or "NULL"
+    wanted = " UNION ALL ".join(f"SELECT '{n}' n FROM dual" for n in names) or "SELECT NULL n FROM dual WHERE 1 = 0"
+    rows = ""
+    if data_table:
+        rows = f"""SET SERVEROUTPUT ON SIZE UNLIMITED
+DECLARE
+  n NUMBER;
+BEGIN
+  EXECUTE IMMEDIATE 'SELECT COUNT(*) FROM {data_table.upper()} WHERE ROWNUM = 1' INTO n;
+  DBMS_OUTPUT.PUT_LINE('{SB_ROWS_TOKEN}' || n);
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SB_ROWS_TOKEN}ERR ' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
+"""
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 300 TRIMSPOOL ON
+CONNECT {user}/"{password}"@{connect}
+SELECT '{SOE_CHECK_TOKEN}' || SYS_CONTEXT('USERENV','CON_NAME') || '|' || SYS_CONTEXT('USERENV','INSTANCE_NAME') || '|' || (SELECT COUNT(DISTINCT object_name) FROM user_objects WHERE object_name IN ({in_list}) AND object_type IN ('TABLE','VIEW','SEQUENCE','TYPE','PACKAGE','SYNONYM','MATERIALIZED VIEW')) FROM dual;
+SELECT '{SB_MISSING_TOKEN}' || w.n FROM ({wanted}) w WHERE w.n NOT IN (SELECT object_name FROM user_objects WHERE object_type IN ('TABLE','VIEW','SEQUENCE','TYPE','PACKAGE','SYNONYM','MATERIALIZED VIEW'));
+SELECT '{SB_INVALID_TOKEN}' || object_name || ' ' || object_type FROM user_objects WHERE object_name IN ({in_list}) AND object_type IN ('PACKAGE','PACKAGE BODY','TYPE','VIEW') AND status <> 'VALID';
+{rows}EXIT
 """
 
 
@@ -138,6 +267,54 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_TOKEN}' || src || '|' || lo || '|' || hi || '|' || found);
 EXCEPTION WHEN OTHERS THEN
   DBMS_OUTPUT.PUT_LINE('{SOE_IDS_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
+END;
+/
+EXIT
+"""
+
+
+def plsql_source_sql(soe_password: str, connect: str, user: str, owner: str, name: str, lines: list[int]) -> str:
+    """Source around each ORA-06512 frame of one PL/SQL package body, and the subprogram of each frame.
+
+    owner/name come from an ORA-06512 line of a charbench log and must match [A-Z0-9_$#]+ (the caller
+    checks; logscan.STACK_LINE only accepts those characters). lines: the frames' line numbers, innermost
+    first. Prints SRCINFO|max line|Y or N first: the size of the package body visible to this user (0:
+    none) and whether it is wrapped (obfuscated, so its line numbers point into encoded text). Then
+    SRC|line|text for SRC_LINES_AFTER lines from each frame on (the first frame is often a bare RAISE
+    in an exception handler; the statement that failed is at a later frame), and SRCFN|line|text with
+    the nearest FUNCTION/PROCEDURE header at or above each frame. Never raises: errors come back on a
+    SRC_ERR| line."""
+    ranges = " OR ".join(f"line BETWEEN {ln} AND {ln + SRC_LINES_AFTER}" for ln in lines)
+    fn_rows = "\n".join(
+        f"""  SELECT MAX(line) INTO fl FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+    AND line <= {ln} AND REGEXP_LIKE(text, '^\\s*(FUNCTION|PROCEDURE)\\s', 'i');
+  IF fl IS NOT NULL THEN
+    SELECT text INTO t FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY' AND line = fl;
+    DBMS_OUTPUT.PUT_LINE('{SRC_FN_TOKEN}{ln}|' || REPLACE(REPLACE(t, CHR(10)), CHR(13)));
+  END IF;""" for ln in lines)
+    return f"""WHENEVER SQLERROR EXIT FAILURE
+SET DEFINE OFF
+SET PAGESIZE 0 FEEDBACK OFF HEADING OFF VERIFY OFF ECHO OFF
+SET LINESIZE 1000 TRIMSPOOL ON
+SET SERVEROUTPUT ON SIZE UNLIMITED
+CONNECT {user}/"{soe_password}"@{connect}
+DECLARE
+  fl NUMBER;
+  t  VARCHAR2(4000);
+  ml NUMBER;
+  w  VARCHAR2(1);
+BEGIN
+  SELECT NVL(MAX(line), 0),
+         NVL(MAX(CASE WHEN line = 1 AND REGEXP_LIKE(text, '^\\s*package\\s+body\\s+\\S+\\s+wrapped', 'i') THEN 'Y' END), 'N')
+  INTO ml, w FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY';
+  DBMS_OUTPUT.PUT_LINE('{SRC_INFO_TOKEN}' || ml || '|' || w);
+  FOR r IN (SELECT line, text FROM all_source WHERE owner = '{owner}' AND name = '{name}' AND type = 'PACKAGE BODY'
+            AND ({ranges}) ORDER BY line) LOOP
+    DBMS_OUTPUT.PUT_LINE('{SRC_TOKEN}' || r.line || '|' || REPLACE(REPLACE(r.text, CHR(10)), CHR(13)));
+  END LOOP;
+{fn_rows}
+EXCEPTION WHEN OTHERS THEN
+  DBMS_OUTPUT.PUT_LINE('{SRC_ERR_TOKEN}' || SUBSTR(SQLERRM, 1, 150));
 END;
 /
 EXIT

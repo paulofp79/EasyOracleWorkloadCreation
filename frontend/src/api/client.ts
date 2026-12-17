@@ -87,8 +87,13 @@ export interface RunItem {
   started_at: string | null;
   ended_at: string | null;
   detail: string | null;
+  /** Lines of the charbench log with error text (one printed error is several lines). */
   error_count: number | null;
   first_error: string | null;
+  /** Failed transactions: the sum of charbench's Errors column (workload runs). */
+  failed_txns?: number | null;
+  /** How many transactions failed, when, and the PL/SQL statement where the first one did. */
+  error_note?: string | null;
   /** Customer ID check: sparse IDs make New Order fail with ORA-01403. Does not fail the check. */
   check_warning?: string | null;
 }
@@ -143,6 +148,22 @@ export interface SchemaSizes {
   pdbs: Record<string, { total_gb: number; schemas: { schema_user: string; gb: number }[] }>;
 }
 
+// What a Swingbench workload needs in each PDB (backend/app/workloads.py).
+export interface Requirements {
+  label: string; family: string; schema: string; objects: string[]; optional: string[]; data_table: string;
+  setup: string; setup_sql: string | null;
+}
+
+export interface WorkloadInfo {
+  id: string; label: string; config: string; family: "soe" | "stresstest" | "schema"; user: string;
+  objects: string[]; optional: string[]; data_table: string; setup: string; notes: string[];
+  status: "ready" | "unsupported"; reason: string; setup_sql: string | null;
+  path: string; present: boolean; xml_user: string | null; short_names: string[]; xml_error: string | null;
+  xml_matches: boolean | null;
+}
+
+export interface WorkloadCatalog { workloads: WorkloadInfo[]; bin_dir: string; wizards: string[] }
+
 export interface Plan {
   type: string;
   pdbs: string[];
@@ -153,6 +174,7 @@ export interface Plan {
   drop_token?: string | null;
   include_datafiles?: boolean;
   to_create?: number;
+  parallel?: number;
   sql_preview?: string;
   blocked?: boolean;
   already_loaded?: string[];
@@ -164,6 +186,10 @@ export interface Plan {
   warnings: string[];
   example_connect?: string;
   schema_user?: string;
+  login_user?: string;
+  run_as_user?: string | null;
+  run_as_sql?: string | null;
+  requirements?: Requirements;
   tablespace?: string;
   schemas?: string[];
   pdb_count?: number;
@@ -192,6 +218,7 @@ export interface SavedReport { pdb: string; format: ReportFormat; file: string; 
 export interface Comparison {
   a: Partial<Run>; b: Partial<Run>;
   params: { key: string; label: string; a: unknown; b: unknown; differs: boolean }[];
+  warnings?: string[];
   metrics: { key: string; label: string; a: unknown; b: unknown }[];
   pdbs: { pdb: string; a: CompareCell | null; b: CompareCell | null; differs: boolean }[];
   swingbench: {
@@ -215,6 +242,25 @@ export interface AppUser { username: string; role: Role; created_at: string; upd
 export interface UserList { users: AppUser[]; admins: number }
 
 /** Per-second charbench figures: `points` rows follow `columns` (t is epoch seconds). */
+export type FailurePhase = "logon" | "run" | "end";
+export interface FailureDetails {
+  pdb: string;
+  failed: number;
+  transactions: number;
+  names: Record<string, string>;
+  by_transaction: { name: string; short: string | null; failed: number; transactions: number | null }[];
+  result_texts: string[];
+  result_read: boolean;
+  when: {
+    rows: { t: number; errors: number; users: number; users_max: number; tps: number; phase: FailurePhase }[];
+    more: number; phases: Partial<Record<FailurePhase, number>>; first_t: number | null; last_t: number | null;
+  };
+  log: { blocks: { line: number; text: string[] }[]; error_lines: number; suppressed: boolean; truncated: boolean };
+  notes: string[];
+  live: boolean;
+  utc_offset_s: number;
+}
+
 export interface Stats {
   available: boolean;
   live: boolean;
@@ -223,6 +269,8 @@ export interface Stats {
   columns: string[];
   points: number[][];
   pdbs?: number;
+  /** Whole run only: each PDB's TPS in the seconds of `points` ([t, tps of names[0], …]; a missing value is 0). */
+  by_pdb?: { names: string[]; points: number[][] };
   utc_offset_s: number;
 }
 
@@ -249,6 +297,7 @@ export const api = {
   updateProfile: (id: number, name: string, params: Params) => request<Profile>("PUT", `/api/profiles/${id}`, { name, params }),
   activateProfile: (id: number) => request<Profile>("POST", `/api/profiles/${id}/activate`),
   deleteProfile: (id: number) => request<void>("DELETE", `/api/profiles/${id}`),
+  workloads: () => request<WorkloadCatalog>("GET", "/api/workloads"),
   envCheck: (profileId?: number) =>
     request<EnvCheck>("GET", profileId ? `/api/env-check?profile_id=${profileId}` : "/api/env-check"),
   pdbs: (prefix?: string) => request<Inventory>("GET", prefix ? `/api/pdbs?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs"),
@@ -291,5 +340,7 @@ export const api = {
       "GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/log?file=${file}&tail=${tail}`),
   runLog: (id: string) => request<{ lines: string[] }>("GET", `/api/runs/${id}/log?tail=1000`),
   /** path: /api/runs/{id}/stats or /api/runs/{id}/items/{pdb}/stats */
+  failures: (id: string, pdb: string) =>
+    request<FailureDetails>("GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/failures`),
   stats: (path: string, after?: number) => request<Stats>("GET", after != null ? `${path}?after=${after}` : path),
 };

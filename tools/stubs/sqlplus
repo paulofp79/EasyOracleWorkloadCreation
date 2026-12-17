@@ -2,7 +2,7 @@
 """Simulated SQL*Plus. Understands only the statements the orchestrator sends.
 
   sqlplus -L -s / as sysdba   : env check, inventory, create/open/drop PDB, TDE key, GRANT DBA TO soe
-  sqlplus -L -s /nolog        : SOE connection check (CONNECT soe/"pw"@//host:port/service)
+  sqlplus -L -s /nolog        : SOE connection check (CONNECT soe/"pw"@//host:port/service, or a run-as user)
 """
 import os
 import re
@@ -229,9 +229,47 @@ def run_nolog(sql):
                 "SP2-0640: Not connected")
         return 0
     sim.delay("check_ok")
+    # Run-as user (e.g. SOE_APP): any user that is not SOE / <PREFIX>_SOE works on the schema the check names
+    # (ALL_TABLES owner), else on scenario "app_users" {user: schema}, else SOE. Its access is set per PDB with
+    # pdb_scenarios.<PDB>.run_as: no_grants | no_resolve | no_package.
+    user = m.group(1).upper()
+    ownm = re.search(r"all_tables WHERE owner = '(\w+)'", sql)
+    if ownm:
+        owner = ownm.group(1).upper()
+    elif user == "SOE" or user.endswith("_SOE"):
+        owner = user
+    else:
+        owner = sim.SCENARIO.get("app_users", {}).get(user, "SOE").upper()
+    access = sim.pdb_scenario(pdb, "run_as") if owner != user else None
+    if "'SRC|'" in sql:
+        # Source around the PL/SQL frames of a workload error. Simulated package text laid out like
+        # Swingbench 2.7's SOE.ORDERENTRY: newOrder's INSERT at 441, its handler re-raises at 534.
+        srcm = re.search(r"all_source WHERE owner = '(\w+)'", sql)
+        if not srcm or srcm.group(1).upper() not in sim.schemas(p):
+            sim.out("SRC_ERR|ORA-00942: table or view does not exist")
+            return 0
+        if sim.pdb_scenario(pdb, "source") == "wrapped":
+            sim.out("SRCINFO|12|Y")          # Swingbench installed the package body obfuscated
+            return 0
+        body = {402: "  FUNCTION newOrder(p_customer_id INTEGER, min_sleep INTEGER, max_sleep INTEGER) RETURN VARCHAR IS",
+                441: "   INSERT INTO orders", 442: "     (", 443: "       order_id,", 444: "       order_date,",
+                445: "       customer_id", 446: "     )", 447: "     VALUES", 448: "     (",
+                449: "       orders_seq.nextval,", 450: "       systimestamp,", 451: "       cust_id  -- simulated",
+                452: "     )", 453: "     RETURNING order_id INTO orderId;",
+                532: "   exception when others then", 533: "     dbms_application_info.set_module(null,null);",
+                534: "     raise;", 535: "  end newOrder;"}
+        sim.out("SRCINFO|1070|N")
+        wanted = set()
+        for a, b in re.findall(r"line BETWEEN (\d+) AND (\d+)", sql):
+            wanted.update(range(int(a), int(b) + 1))
+        for ln in sorted(wanted & set(body)):
+            sim.out("SRC|%d|%s" % (ln, body[ln]))
+        for ln in re.findall(r"'SRCFN\|(\d+)\|'", sql):
+            sim.out("SRCFN|%s|%s" % (ln, body[402]))
+        return 0
     if "'SOE_IDS|'" in sql:
         # Customer ID check: range of ORDERENTRY_METADATA vs. customers that exist in it.
-        if m.group(1).upper() not in sim.schemas(p) or scen == "no_schema":
+        if owner not in sim.schemas(p) or scen == "no_schema" or access in ("no_grants", "no_resolve"):
             sim.out("SOE_IDS_ERR|ORA-00942: table or view does not exist")
         elif sim.pdb_scenario(pdb, "ids") == "sparse":
             sim.out("SOE_IDS|META|1|5306686|1818112")
@@ -243,8 +281,37 @@ def run_nolog(sql):
     instances = sim.SCENARIO["cdb"].get("instances", ["inst1"])
     inst = instances[sum(map(ord, pdb)) % len(instances)]
     con = "CDB$ROOT" if scen == "wrong_container" else pdb
-    tables = 4 if (m.group(1).upper() in sim.schemas(p) and scen != "no_schema") else 0
+    if "'SB_MISSING|'" in sql:
+        # Workload with its own schema (Sales History, TPC-H, ...): its objects exist when the login user is
+        # one of scenario "workload_schemas" (default SH and TPCH) and the PDB has SOE loaded (a stand-in for
+        # "the wizard ran here"). pdb_scenarios.<PDB>.schema: empty (no rows) | invalid (package does not compile).
+        wanted = re.findall(r"SELECT '(\w+)' n FROM dual", sql)
+        loaded = (user in [u.upper() for u in sim.SCENARIO.get("workload_schemas", ["SH", "TPCH"])]
+                  and bool(sim.schemas(p)))
+        sim.out("SOE_CHECK_OK|%s|%s|%d" % (con, inst, len(wanted) if loaded else 0))
+        for name in ([] if loaded else wanted):
+            sim.out("SB_MISSING|" + name)
+        if loaded and sim.pdb_scenario(pdb, "schema") == "invalid" and wanted:
+            sim.out("SB_INVALID|%s PACKAGE BODY" % wanted[0])
+        if "'SB_ROWS|'" in sql:
+            if not loaded:
+                sim.out("SB_ROWS|ERR ORA-00942: table or view does not exist")
+            else:
+                sim.out("SB_ROWS|%d" % (0 if sim.pdb_scenario(pdb, "schema") == "empty" else 1))
+        return 0
+    if re.search(r"FROM\s+session_privs", sql, re.I):
+        # Stress Test check: the schema user exists once Load SOE created it (GRANT DBA = CREATE TABLE).
+        tables = 2 if owner in sim.schemas(p) else 0
+    else:
+        tables = 4 if (owner in sim.schemas(p) and scen != "no_schema" and access != "no_grants") else 0
     sim.out("SOE_CHECK_OK|%s|%s|%d" % (con, inst, tables))
+    if "SOE_RESOLVE|" in sql:
+        if access == "no_resolve" or tables == 0:
+            sim.out("SOE_RESOLVE|TABLE|ORA-00942: table or view does not exist")
+        elif access == "no_package":
+            sim.out("SOE_RESOLVE|PACKAGE|ORA-06564: object ORDERENTRY does not exist")
+        else:
+            sim.out("SOE_RESOLVE|OK|")
     return 0
 
 

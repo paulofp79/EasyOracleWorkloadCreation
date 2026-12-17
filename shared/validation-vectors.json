@@ -382,6 +382,27 @@
       "B'X"
     ]
   },
+  "oracle_user": {
+    "valid": [
+      "",
+      "SOE_APP",
+      "soe_app",
+      "A",
+      "APP$1",
+      "APP#X",
+      "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    ],
+    "invalid": [
+      "1APP",
+      "_APP",
+      "SOE-APP",
+      "SOE APP",
+      "APP'X",
+      "APP\"X",
+      "ABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "APP;DROP"
+    ]
+  },
   "schema_prefixes": {
     "valid": [
       [
@@ -461,6 +482,27 @@
       [
         1
       ]
+    ]
+  },
+  "benchmark": {
+    "valid": [
+      "soe",
+      "stresstest",
+      "soe_client",
+      "saleshistory",
+      "tpch_like",
+      "tpcds_tx",
+      "sp_stubs"
+    ],
+    "invalid": [
+      "",
+      "SOE",
+      "stress",
+      "x",
+      true,
+      "soe_truecache",
+      "sqlbuilder",
+      "Sales_History.xml"
     ]
   }
 }

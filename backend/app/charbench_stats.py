@@ -12,7 +12,8 @@ of the interval, and the columns after Errors the average response time (ms) of 
 `PdbSeries` keeps one PDB's samples. `RunStats` adds the PDBs up second by second: each PDB counts with
 its latest sample of at most HOLD_S seconds before, so a PDB whose line lands a little late, or skips a
 second, does not make the total jump. Errors are counted once, in the second their sample is consumed.
-Response times are averaged across PDBs, weighted by each PDB's TPS.
+Response times are averaged across PDBs, weighted by each PDB's TPS. Each PDB's share of the TPS total is
+kept too (`by_pdb`), for the stacked TPS chart.
 """
 from __future__ import annotations
 
@@ -31,7 +32,10 @@ ROW = re.compile(r"^\s*(\d{1,2}):(\d{2}):(\d{2})\s+(?:\[(\d+)/(\d+)\]|(\d+))\s+(
 DEFAULT_NAMES = ["NCR", "UCD", "BP", "OP", "PO", "BO", "SQ", "WQ", "WA"]
 TXN_LABELS = {"NCR": "New customer", "UCD": "Update customer", "BP": "Browse products", "OP": "Order products",
               "PO": "Process orders", "BO": "Browse orders", "SQ": "Sales query", "WQ": "Warehouse query",
-              "WA": "Warehouse activity"}
+              "WA": "Warehouse activity",
+              # Stress Test (Stress_Test.xml)
+              "I": "Insert", "S": "Select", "U": "Update", "D": "Delete"}
+STARTUP_GRACE = 2     # rows after all users are logged on that still count as start-up
 HOLD_S = 3          # a PDB's last sample still counts this many seconds later
 LAG_S = 2           # live: seconds not totalled yet, so lines that arrive a little late are in
 MAX_NAMES = 16
@@ -127,6 +131,31 @@ class PdbSeries:
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             return cls.from_lines(fh, start)
 
+    @property
+    def errors_total(self) -> int:
+        """Failed transactions: the Errors column is per interval, so they add up."""
+        return sum(s.errors for s in self.samples)
+
+    @property
+    def transactions_total(self) -> int:
+        return sum(s.tps for s in self.samples)
+
+    def errors_at_startup_only(self) -> bool:
+        """True when every failed transaction was counted while the users were logging on.
+
+        charbench counts an error in the row after it printed it, so the rows up to STARTUP_GRACE
+        after the first one with all users logged on still belong to the start-up. The target is the
+        largest user count of the run: Swingbench 2.7 prints it on every row ([8/8]), older builds print
+        only the current count, so there it is the highest count the run reached."""
+        if not self.errors_total:
+            return False
+        target = max(s.users_max for s in self.samples)
+        full = next((i for i, s in enumerate(self.samples) if s.users >= target > 0), None)
+        if full is None:
+            return False
+        last_err = max(i for i, s in enumerate(self.samples) if s.errors)
+        return last_err <= full + STARTUP_GRACE and len(self.samples) > full + STARTUP_GRACE
+
     def view(self, after: int | None = None) -> dict[str, Any]:
         rows = [[s.t, s.tps, s.tpm, s.errors, s.users, *s.resp] for s in self.samples
                 if after is None or s.t > after]
@@ -139,6 +168,8 @@ class RunStats:
     def __init__(self) -> None:
         self.pdbs: dict[str, PdbSeries] = {}
         self.points: list[list[float]] = []     # [t, tps, tpm, errors, users, pdbs, resp...]
+        self.pdb_points: list[list[float]] = []  # [t, tps of each PDB in self.pdbs order]; a row has no
+        # value for a PDB added after it (the client reads that as 0)
         self._next_t: int | None = None
         self._cursor: dict[str, int] = {}
         self._current: dict[str, Sample] = {}
@@ -149,8 +180,8 @@ class RunStats:
             ps = self.pdbs[pdb] = PdbSeries()
         return ps
 
-    def feed(self, pdb: str, line: str, ref: float | None = None) -> None:
-        self.series(pdb).feed(line, time.time() if ref is None else ref)
+    def feed(self, pdb: str, line: str, ref: float | None = None) -> Sample | None:
+        return self.series(pdb).feed(line, time.time() if ref is None else ref)
 
     @property
     def names(self) -> list[str]:
@@ -175,7 +206,9 @@ class RunStats:
             tps = tpm = errors = users = count = 0
             wsum = [0.0] * n
             plain = [0.0] * n
+            shares: list[float] = []
             for pdb, ps in self.pdbs.items():
+                shares.append(0)
                 i = self._cursor.get(pdb, 0)
                 samples = ps.samples
                 while i < len(samples) and samples[i].t <= t:
@@ -188,6 +221,7 @@ class RunStats:
                     continue
                 count += 1
                 tps += cur.tps
+                shares[-1] = cur.tps
                 tpm += cur.tpm
                 users += cur.users
                 for k, r in enumerate(cur.resp[:n]):
@@ -198,6 +232,7 @@ class RunStats:
             else:
                 resp = [round(p / count, 1) if count else 0.0 for p in plain]
             self.points.append([t, tps, tpm, errors, users, count, *resp])
+            self.pdb_points.append([t, *shares])
         self._next_t = max(self._next_t, end + 1)
 
     def view(self, after: int | None = None, live: bool = False) -> dict[str, Any]:
@@ -206,9 +241,11 @@ class RunStats:
             self.total_until(min(int(time.time()) - LAG_S, last) if live else last)
         names = self.names
         pts = self.points if after is None else [p for p in self.points if p[0] > after]
+        by = self.pdb_points if after is None else [p for p in self.pdb_points if p[0] > after]
         return {"names": names, "labels": {k: TXN_LABELS.get(k, k) for k in names},
                 "columns": ["t", "tps", "tpm", "errors", "users", "pdbs", *names], "points": pts,
-                "pdbs": sum(1 for ps in self.pdbs.values() if ps.samples)}
+                "pdbs": sum(1 for ps in self.pdbs.values() if ps.samples),
+                "by_pdb": {"names": list(self.pdbs), "points": by}}
 
 
 def from_run_dir(run_dir: Path, items: list[dict[str, Any]]) -> RunStats:

@@ -1,14 +1,18 @@
-"""SQLite access (stdlib sqlite3, WAL). One connection, used from the event loop thread."""
+"""SQLite access (stdlib sqlite3, WAL).
+
+One connection, shared by the event loop and FastAPI's threadpool (plain `def` endpoints run there), so
+every use of it is serialised: see _LockedConnection."""
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 ROLE_ADMIN, ROLE_OPERATOR = "admin", "operator"
 ROLES = (ROLE_ADMIN, ROLE_OPERATOR)
@@ -23,8 +27,9 @@ class Database:
         self.path = Path(path)
         if str(path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
-        self.conn.row_factory = sqlite3.Row
+        raw = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        raw.row_factory = sqlite3.Row
+        self.conn = _LockedConnection(raw)
         self.conn.execute("PRAGMA foreign_keys = ON")
         if str(path) != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")
@@ -43,6 +48,7 @@ class Database:
             self._migrate_v3()
             self._migrate_v4()
             self._migrate_v5()
+            self._migrate_v6()
             self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _columns(self, table: str) -> set[str]:
@@ -83,6 +89,14 @@ class Database:
             self.conn.execute("ALTER TABLE run_items ADD COLUMN check_warning TEXT")
         if "warning" not in self._columns("last_checks"):
             self.conn.execute("ALTER TABLE last_checks ADD COLUMN warning TEXT")
+
+    def _migrate_v6(self) -> None:
+        """v6: failed transactions of a workload (charbench Errors column) and where the first one failed."""
+        cols = self._columns("run_items")
+        if "failed_txns" not in cols:
+            self.conn.execute("ALTER TABLE run_items ADD COLUMN failed_txns INTEGER")
+        if "error_note" not in cols:
+            self.conn.execute("ALTER TABLE run_items ADD COLUMN error_note TEXT")
 
     def tx(self):
         return _Tx(self.conn)
@@ -213,7 +227,8 @@ class Database:
         return {r["state"]: r["n"] for r in rows}
 
     ITEM_FIELDS = ("state", "con_uid", "check_status", "check_detail", "instance", "pid", "pgid", "proc_starttime",
-                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error", "check_warning")
+                   "exit_code", "started_at", "ended_at", "detail", "error_count", "first_error", "check_warning",
+                   "failed_txns", "error_note")
 
     def get_items(self, run_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM run_items WHERE run_id = ? ORDER BY ord", (run_id,)).fetchall()
@@ -386,14 +401,90 @@ class Database:
                           (utcnow(), actor, action, run_id, json.dumps(params or {}, sort_keys=True)))
 
 
-class _Tx:
+class _Result:
+    """A statement's rows, fetched in full while the connection lock was held, plus its cursor's metadata."""
+    __slots__ = ("_rows", "_next", "lastrowid", "rowcount", "description")
+
+    def __init__(self, cur: sqlite3.Cursor):
+        self._rows = cur.fetchall()
+        self._next = 0
+        self.lastrowid = cur.lastrowid
+        self.rowcount = cur.rowcount
+        self.description = cur.description
+
+    def fetchone(self) -> Any:
+        if self._next >= len(self._rows):
+            return None
+        self._next += 1
+        return self._rows[self._next - 1]
+
+    def fetchall(self) -> list[Any]:
+        rows, self._next = self._rows[self._next:], len(self._rows)
+        return rows
+
+    def __iter__(self):
+        while (row := self.fetchone()) is not None:
+            yield row
+
+
+class _LockedConnection:
+    """A sqlite3 connection that several threads can share.
+
+    check_same_thread=False only turns off Python's check: one connection used by two threads at once still
+    breaks (InterfaceError "bad parameter or other API misuse", rows read half-way, a BEGIN landing inside
+    another thread's transaction). Every statement here runs and is fetched in full under one re-entrant
+    lock, and a transaction (Database.tx) holds that lock from BEGIN to COMMIT, so other threads wait for it
+    to finish rather than run statements inside it."""
+
     def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+        self.lock = threading.RLock()
+
+    def execute(self, sql: str, params: Any = ()) -> _Result:
+        with self.lock:
+            return _Result(self._conn.execute(sql, params))
+
+    def executemany(self, sql: str, seq: Any) -> _Result:
+        with self.lock:
+            return _Result(self._conn.executemany(sql, seq))
+
+    def executescript(self, script: str) -> _Result:
+        with self.lock:
+            return _Result(self._conn.executescript(script))
+
+    def close(self) -> None:
+        with self.lock:
+            self._conn.close()
+
+    def __getattr__(self, name: str) -> Any:     # row_factory, in_transaction, total_changes, ...
+        return getattr(self._conn, name)
+
+
+class _Tx:
+    def __init__(self, conn: _LockedConnection):
         self.conn = conn
 
     def __enter__(self):
-        self.conn.execute("BEGIN IMMEDIATE")
+        self.conn.lock.acquire()
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            self.conn.lock.release()
+            raise
         return self.conn
 
     def __exit__(self, exc_type, exc, tb):
-        self.conn.execute("ROLLBACK" if exc_type else "COMMIT")
-        return False
+        try:
+            if exc_type is None:
+                try:
+                    self.conn.execute("COMMIT")
+                    return False
+                except BaseException:
+                    # Never leave the shared connection inside a transaction: every later BEGIN would fail.
+                    if self.conn.in_transaction:
+                        self.conn.execute("ROLLBACK")
+                    raise
+            self.conn.execute("ROLLBACK")
+            return False
+        finally:
+            self.conn.lock.release()

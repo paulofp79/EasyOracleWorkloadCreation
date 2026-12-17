@@ -18,6 +18,7 @@ export const FIELD_UI: Record<string, FieldUi> = {
   rac_cdb: { label: "RAC CDB", group: "Create", hint: "OPEN/CLOSE … INSTANCES=ALL; off = OPEN + SAVE STATE" },
   create_first: { label: "First", group: "Create" },
   create_last: { label: "Last", group: "Create" },
+  create_parallel: { label: "PDBs at the same time", group: "Create", hint: "Default for Create PDBs (1 = one after another)" },
   load_first: { label: "First", group: "Load SOE" },
   load_last: { label: "Last", group: "Load SOE" },
   scale: { label: "Scale", group: "Load SOE" },
@@ -38,9 +39,13 @@ export const FIELD_UI: Record<string, FieldUi> = {
   users: { label: "Users per PDB (-uc)", group: "Workload" },
   runtime: { label: "Runtime (-rt)", group: "Workload", hint: "HH:MM" },
   charbench_path: { label: "charbench path", group: "Workload" },
-  config_xml: { label: "Config XML (-c)", group: "Workload" },
-  disable_txns: { label: "Disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
+  benchmark: { label: "Workload", group: "Workload", hint: "Default Swingbench workload on Run workload and Check connections" },
+  config_xml: { label: "Order Entry config XML (-c)", group: "Workload", hint: "The other workloads use the XML of the same name in this directory" },
+  disable_txns: { label: "Order Entry disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
+  stress_config_xml: { label: "Stress Test config XML (-c)", group: "Workload" },
+  stress_disable_txns: { label: "Stress Test disabled transactions (-di)", group: "Workload", hint: "Names from the XML: I,S,U,D; empty = none" },
   start_delay: { label: "Start delay", group: "Workload", unit: "s", hint: "Pause between launches" },
+  workload_user: { label: "Run as user", group: "Workload", hint: "Empty = the schema owner (SOE); e.g. SOE_APP" },
   log_dir: { label: "Log / run directory", group: "Storage" },
 };
 
@@ -100,6 +105,10 @@ export const FIELD_INFO: Record<string, string> = {
     + "bigger and take longer.",
   sbutil_parallel: "Degree of parallelism sbutil uses inside the database for one schema (-parallel). Higher is "
     + "faster but puts more load on the CDB.",
+  create_parallel: "How many PDBs are created at the same time, each in its own sqlplus session. 1 creates them "
+    + "one after another, as create_pdbs.sh does; as soon as one finishes, the next one starts. After a failure no "
+    + "new PDB starts; the ones already running finish. Each CREATE PLUGGABLE DATABASE copies the seed's datafiles, "
+    + "so higher numbers put more I/O load on the storage.",
   grow_parallel: "How many sbutil processes run at the same time, one per schema in a PDB. 1 grows them one after "
     + "another; as soon as one finishes, the next one starts.",
   check_timeout: "Seconds to wait for one PDB's SOE login and check. A PDB that has not answered by then is "
@@ -149,8 +158,18 @@ export const FIELD_INFO: Record<string, string> = {
     + "(ADMINISTER KEY MANAGEMENT SET KEY). Used for this run only, never stored.",
   soe_password_check: "Password of the SOE schema user in the PDBs, used to log in to each one. Kept in server "
     + "memory for this run only and passed to sqlplus on standard input.",
-  soe_password_workload: "Password of the SOE schema user in the PDBs, used for the connection check and by "
-    + "charbench. Kept for this run only and masked in every log.",
+  workload_schema: "Database user that owns the workload's tables (Sales History: SH, TPC-H: TPCH, ...). It is "
+    + "filled from the UserName in the config XML. charbench and the connection check log in as this user, so "
+    + "the password below is this user's.",
+  soe_password_workload: "Password of the user that logs in to the PDBs (the SOE schema user, or the Run as "
+    + "user when one is set), used for the connection check and by charbench. Kept for this run only and masked "
+    + "in every log.",
+  workload_user: "Another database user that runs the workload on the SOE schema instead of the schema owner, "
+    + "e.g. SOE_APP. Leave it empty to log in as SOE (or <PREFIX>_SOE). The user must exist in every PDB with "
+    + "SELECT, INSERT, UPDATE and DELETE on the schema's tables, SELECT on its sequences and EXECUTE on its "
+    + "ORDERENTRY package, and the unqualified names Swingbench uses must resolve to the schema (synonyms, or a "
+    + "logon trigger that sets CURRENT_SCHEMA). The connection check verifies this; the plan shows SQL that "
+    + "sets it up.",
   soe_password_load: "Password oewizard gives the new schema user (-p). Use the same one later for checks and "
     + "workloads. Kept for this run only and masked in every log.",
   soe_password_increase: "Password of the schema users being increased (sbutil -p). It must be the same for "
@@ -176,7 +195,7 @@ export const FIELD_INFO: Record<string, string> = {
 type Page = "create" | "drop" | "load" | "increase" | "check" | "workload";
 
 const PAGE_INFO: Record<Page, Record<string, string>> = {
-  create: { first: rangeFirst("to create"), last: rangeLast("to create") },
+  create: { first: rangeFirst("to create"), last: rangeLast("to create"), parallel: FIELD_INFO.create_parallel },
   drop: { first: rangeFirst("to drop"), last: rangeLast("to drop") },
   load: { first: rangeFirst("to load SOE into"), last: rangeLast("to load SOE into") },
   increase: {
@@ -184,7 +203,8 @@ const PAGE_INFO: Record<Page, Record<string, string>> = {
     dup: FIELD_INFO.sbutil_dup, parallel: FIELD_INFO.grow_parallel,
   },
   check: { first: rangeFirst("to check"), last: rangeLast("to check") },
-  workload: { first: rangeFirst("to run the workload on"), last: rangeLast("to run the workload on") },
+  workload: { first: rangeFirst("to run the workload on"), last: rangeLast("to run the workload on"),
+    run_as_user: FIELD_INFO.workload_user },
 };
 
 /** Explanation for a field of one of the run forms: page-specific text first, then the shared one. */

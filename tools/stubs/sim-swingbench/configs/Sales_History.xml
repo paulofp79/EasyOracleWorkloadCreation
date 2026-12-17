@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Simulation-mode stand-in for Swingbench's Sales_History.xml (no real credentials). -->
+<SwingBenchConfiguration xmlns="http://www.dominicgiles.com/swingbench/config">
+    <Name>Sales History</Name>
+    <Comment>Simulation</Comment>
+    <Connection>
+        <UserName>sh</UserName>
+        <Password></Password>
+        <ConnectString>sim</ConnectString>
+        <DriverType>Oracle jdbc Driver</DriverType>
+    </Connection>
+    <Load>
+        <NumberOfUsers>4</NumberOfUsers>
+        <TransactionList>
+            <Transaction>
+                <Id>Sales Rollup by Month and Channel</Id>
+                <ShortName>SRMC</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.saleshistory.SalesRollupByMonthAndChannel</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Product Sales Analysis</Id>
+                <ShortName>PSA</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.saleshistory.ProductSalesAnalysis</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Customer Sales Query</Id>
+                <ShortName>CSQ</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.saleshistory.SalesCustomerQuery</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+        </TransactionList>
+    </Load>
+</SwingBenchConfiguration>

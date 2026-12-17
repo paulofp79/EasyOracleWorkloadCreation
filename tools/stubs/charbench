@@ -11,6 +11,7 @@ import random
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _simlib as sim  # noqa: E402
@@ -20,7 +21,7 @@ import _simlib as sim  # noqa: E402
 RESULTS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Results xmlns="http://www.dominicgiles.com/swingbench/results" simulated="true">
     <Overview>
-        <BenchmarkName>"Order Entry (PLSQL) V2"</BenchmarkName>
+        <BenchmarkName>%(bench)s</BenchmarkName>
         <Comment>Simulated run for %(pdb)s</Comment>
         <TimeOfRun>%(when)s</TimeOfRun>
         <TotalRunTime>%(run_time)s</TotalRunTime>
@@ -35,6 +36,9 @@ RESULTS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <NumberOfUsers>%(users)d</NumberOfUsers>
         <BenchmarkRunTime>%(rt)s</BenchmarkRunTime>
     </Configuration>
+    <TransactionResults>
+%(txn_results)s
+    </TransactionResults>
 </Results>
 """
 
@@ -48,6 +52,15 @@ def runtime_seconds(rt):
     return minutes * float(sim.SCENARIO.get("charbench", {}).get("seconds_per_minute", 1.0))
 
 
+def read_config(path):
+    """(benchmark name, [(short name, id)]) from the -c config, like charbench reads it."""
+    root = ET.parse(path).getroot()
+    local = lambda el: el.tag.rsplit("}", 1)[-1]  # noqa: E731
+    child = lambda el, n: next(((c.text or "").strip() for c in el if local(c) == n), "")  # noqa: E731
+    txns = [(child(el, "ShortName"), child(el, "Id")) for el in root.iter() if local(el) == "Transaction"]
+    return child(root, "Name") or root.get("Name", ""), txns
+
+
 def main():
     argv = sys.argv[1:]
     cs = sim.arg_value(argv, "-cs")
@@ -55,6 +68,20 @@ def main():
     rt = sim.arg_value(argv, "-rt") or "00:01"
     users = int(sim.arg_value(argv, "-uc") or 1)
     results = sim.arg_value(argv, "-r")
+    config = sim.arg_value(argv, "-c") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim-swingbench",
+                                                       "configs", "SOE_Server_Side_V2.xml")
+    try:
+        bench, txns = read_config(config)
+    except (OSError, ET.ParseError, TypeError) as exc:
+        sim.out("Unable to read the config file %s: %s" % (config, exc))
+        return 1
+    names = [s for s, _ in txns]
+    disabled = [d for d in (sim.arg_value(argv, "-di") or "").split(",") if d]
+    unknown = [d for d in disabled if d.upper() not in {n.upper() for n in names}]
+    if unknown:
+        sim.out("Transaction(s) %s not found in the config file (it has %s)" % (",".join(unknown), ",".join(names)))
+        return 1
+    active = [n for n in names if n.upper() not in {d.upper() for d in disabled}]
 
     rec_dir = os.path.join(os.path.dirname(sim.state_path()), "charbench-args")
     os.makedirs(rec_dir, exist_ok=True)
@@ -80,12 +107,13 @@ def main():
 
     scen = sim.pdb_scenario(pdb, "workload")
     # Swingbench 2.7 layout, ANSI colours included: "[8/8]" users, TPM over the last minute, TPS and
-    # errors of the last second, then the average response time (ms) of each transaction type.
+    # errors of the last second, then the average response time (ms) of each transaction type in the config.
     sim.out("\x1b[33;1mSwingbench (simulated)\x1b[m",
             "\x1b[34mVersion : \x1b[m \t \x1b[34;1m2.7.0.1313 \x1b[m ", "",
-            "\x1b[34mConnecting to %s as soe, %d users, runtime %s\x1b[m" % (cs, users, rt),
-            "\x1b[33;1mTime      Users       TPM      TPS     Errors   NCR    UCD    BP     OP     PO     BO     SQ"
-            "     WQ     WA     ")
+            "\x1b[34mConnecting to %s as %s, %d users, runtime %s\x1b[m" % (cs, sim.arg_value(argv, "-u") or "soe",
+                                                                     users, rt),
+            "\x1b[34mBenchmark %s\x1b[m" % bench,
+            "\x1b[33;1mTime      Users       TPM      TPS     Errors   " + "".join("%-7s" % n for n in active))
     total = runtime_seconds(rt) if scen != "long" else 10 ** 9
     override = sim.SCENARIO.get("pdb_scenarios", {}).get(pdb, {}).get("workload_seconds")
     if override is not None:
@@ -108,12 +136,34 @@ def main():
             failed = 1
             errors += 1
             sim.out("java.sql.SQLException: ORA-00942: table or view does not exist")
-        active = min(users, max(1, int(users * ramp)))
-        resp = [max(0, int(random.gauss(m, m * 0.15) * (1.4 - 0.4 * ramp))) for m in (5, 1, 2, 17, 3, 4, 0, 0, 0)]
+        active_users = min(users, max(1, int(users * ramp)))
+        if scen == "silent_errors" and time.time() - start >= total - 2 * interval:
+            # Sessions cut off while charbench stops the users: counted, nothing printed.
+            failed = 4
+            errors += 4
+            active_users = max(1, users // 2)
+        if scen == "rampup_error":
+            # Swingbench 2.7: one New Order fails while the users log on; charbench prints the first
+            # error in full, suppresses the rest and counts it in the next row's Errors column.
+            if tick == 1:
+                active_users, tps = 0, 0
+            elif tick == 2:
+                failed = 1
+                errors += 1
+        means = (5, 1, 2, 17, 3, 4, 0, 0, 0)
+        resp = [max(0, int(random.gauss(m, m * 0.15) * (1.4 - 0.4 * ramp)))
+                for m in (means[i % len(means)] for i in range(len(active)))]
         cols = ["%-9d" % sum(samples[-60:]),
                 "%-9d" % tps, "%-9d" % failed] + ["%-7d" % r for r in resp]
         sim.out("%s\x1b[33m%s  \x1b[m%-12s%s" % ("\x1b[m" if tick == 1 else "", time.strftime("%H:%M:%S"),
-                                                "[%d/%d]" % (active, users), "".join(cols)))
+                                                "[%d/%d]" % (active_users, users), "".join(cols)))
+        if scen == "rampup_error" and tick == 1:
+            sim.out("\x1b[31mThe following error has occcured. Further occurences will be supressed but the error "
+                    "count will be incremented and recorded in the results file \x1b[m",
+                    "\x1b[31;1mjava.sql.SQLException: ORA-01403: no data found",
+                    'ORA-06512: at "SOE.ORDERENTRY", line 534',
+                    'ORA-06512: at "SOE.ORDERENTRY", line 441',
+                    "ORA-06512: at line 1", "")
     sim.out("Completed Run.")
     if results:
         # Figures for the nominal runtime (the simulation compresses time).
@@ -124,9 +174,27 @@ def main():
             fh.write(RESULTS_XML % {"pdb": pdb, "users": users, "rt": rt,
                                     "run_time": "%d:%02d:%02d" % (nominal // 3600, nominal % 3600 // 60, nominal % 60),
                                     "done": int(avg * nominal), "failed": errors, "tps": avg,
-                                    "maxrate": max(samples) * 60 if samples else 0, "when": started_at, "cs": cs})
+                                    "maxrate": max(samples) * 60 if samples else 0, "when": started_at, "cs": cs,
+                                    "bench": bench, "txn_results": txn_results(scen, int(avg * nominal), errors,
+                                                                               [i for _, i in txns] or TXNS)})
     child.kill()
     return 1 if scen == "exit1" else 0
+
+
+TXNS = ["Customer Registration", "Update Customer Details", "Browse Products", "Order Products",
+        "Process Orders", "Browse Orders", "Sales Rep Query", "Warehouse Query", "Warehouse Activity Query"]
+FAILING = {"rampup_error": "Order Products", "errors": "Browse Products", "silent_errors": "Process Orders"}
+
+
+def txn_results(scen, done, errors, names=TXNS):
+    """Per-transaction results, one Result element per transaction type of the config (shortened)."""
+    out = []
+    for name in names:
+        failed = errors if FAILING.get(scen) == name else 0
+        out.append('        <Result id="%s">\n            <TransactionCount>%d</TransactionCount>\n'
+                   '            <FailedTransactionCount>%d</FailedTransactionCount>\n        </Result>'
+                   % (name, done // len(names), failed))
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

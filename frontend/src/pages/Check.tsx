@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import FormError from "../components/FormError";
 import { api, ApiError, type Plan } from "../api/client";
 import { FormField } from "../components/FormField";
+import { BenchmarkSelect, useWorkloads, WorkloadRequirements } from "../components/BenchmarkSelect";
 import { validateParams } from "../validators";
 import { FIELD_INFO, infoFor } from "../fields";
 
@@ -29,6 +30,7 @@ export default function Check() {
   const { data: profiles } = useQuery({ queryKey: ["profiles"], queryFn: api.profiles });
   const profile = profiles?.find((p) => p.is_active);
   const [values, setValues] = useState<Record<string, string> | null>(null);
+  const { data: catalog } = useWorkloads();
   const [password, setPassword] = useState("");
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -36,16 +38,23 @@ export default function Check() {
 
   useEffect(() => {
     if (profile && !values) {
-      setValues(Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])));
+      setValues({ ...Object.fromEntries(FIELDS.map(([f, , , pf]) => [f, String(profile.params[pf] ?? "")])),
+                  benchmark: String(profile.params.benchmark ?? "soe"), workload_schema: "" });
     }
   }, [profile, values]);
 
-  const spec = useMemo(() => Object.fromEntries(FIELDS.filter(([f]) => !(pdbs && (f === "first" || f === "last")))
-    .map(([f, , rule]) => [f, rule])), [pdbs]);
+  const workload = catalog?.workloads.find((w) => w.id === (values?.benchmark || "soe"));
+  const ownSchema = workload?.family === "schema";
+  const hidden = (f: string) => (pdbs && (f === "first" || f === "last")) || (ownSchema && f === "schema_prefix");
+  const spec = useMemo(() => ({
+    ...Object.fromEntries(FIELDS.filter(([f]) => !hidden(f)).map(([f, , rule]) => [f, rule])),
+    ...(ownSchema ? { workload_schema: "oracle_user" } : {}),
+  }), [pdbs, ownSchema]); // eslint-disable-line react-hooks/exhaustive-deps
   const clientErrors = values ? validateParams(values, spec) : {};
   const errors = { ...serverErrors, ...clientErrors };
   const params = (): Record<string, string | string[]> => {
-    const p: Record<string, string | string[]> = { ...values! };
+    const { workload_schema, schema_prefix, ...rest } = values!;
+    const p: Record<string, string | string[]> = { ...rest, ...(ownSchema ? { workload_schema } : { schema_prefix }) };
     if (pdbs) p.pdbs = pdbs;
     return p;
   };
@@ -73,13 +82,22 @@ export default function Check() {
     setServerErrors(({ [k]: _x, ...rest }) => rest);
   };
   const hasErrors = Object.keys(clientErrors).length > 0;
+  const setBenchmark = (bench: string) => {
+    const w = catalog?.workloads.find((x) => x.id === bench);
+    setValues({ ...values, benchmark: bench,
+                workload_schema: w?.family === "schema" ? (w.xml_user || w.user).toUpperCase() : "" });
+    setPlan(null);
+  };
+  const loginUser = ownSchema ? (values.workload_schema.trim() || workload?.user || "").toUpperCase()
+    : values.schema_prefix.trim() ? `${values.schema_prefix.trim().toUpperCase()}_SOE` : "SOE";
 
   return (
     <>
       <h1>Check connections</h1>
       <p className="muted">
-        Logs in as SOE to every PDB through <span className="mono">//SCAN:PORT/&lt;pdb service&gt;</span>, checks that the session
-        is in that PDB and that the four core SOE tables exist. Profile <strong>{profile?.name}</strong>.
+        Logs in to every PDB through <span className="mono">//SCAN:PORT/&lt;pdb service&gt;</span>, checks that the session
+        is in that PDB and that what the workload needs is there: for Order Entry the four core SOE tables, for the Stress Test
+        the CREATE TABLE privilege, for any other workload every table, sequence and package it uses. Profile <strong>{profile?.name}</strong>.
       </p>
       <form className="card editor" onSubmit={(e) => e.preventDefault()}>
         {pdbs && (
@@ -92,7 +110,14 @@ export default function Check() {
         <fieldset>
           <legend>PDBs and connection</legend>
           <div className="fields">
-            {FIELDS.map(([f, label, , , unit, hint]) => (pdbs && (f === "first" || f === "last")) ? null : (
+            <BenchmarkSelect value={values.benchmark} onChange={setBenchmark} />
+            <WorkloadRequirements id={values.benchmark} schema={loginUser} />
+            {ownSchema && (
+              <FormField name="workload_schema" label="Schema user" value={values.workload_schema} error={errors.workload_schema}
+                         hint={`Owner of the ${workload?.label} tables`} info={FIELD_INFO.workload_schema}
+                         onChange={(v) => set("workload_schema", v)} />
+            )}
+            {FIELDS.map(([f, label, , , unit, hint]) => hidden(f) ? null : (
               <FormField key={f} name={f} label={label} value={values[f]} error={errors[f]} unit={unit} hint={hint} info={infoFor("check", f)}
                          wide={f === "log_dir" || f === "scan_host"} onChange={(v) => set(f, v)} />
             ))}
@@ -101,7 +126,7 @@ export default function Check() {
         <fieldset>
           <legend>Credentials</legend>
           <div className="fields">
-            <FormField name="soe_password" label="SOE password" type="password" value={password}
+            <FormField name="soe_password" label={`${loginUser} password`} type="password" value={password}
                        error={errors.soe_password} autoComplete="new-password" info={FIELD_INFO.soe_password_check}
                        hint="Sent once, kept in server memory for this run only, passed to sqlplus on stdin."
                        onChange={(v) => { setPassword(v); setServerErrors(({ soe_password: _x, ...r }) => r); }} />
@@ -131,7 +156,7 @@ export default function Check() {
           </button>
           <div className="spacer" />
           <button type="button" className="btn btn-primary" disabled={hasErrors || !password || startM.isPending}
-                  onClick={() => startM.mutate()} title={!password ? "Enter the SOE password" : undefined}>
+                  onClick={() => startM.mutate()} title={!password ? `Enter the ${loginUser} password` : undefined}>
             {startM.isPending ? "Starting…" : "Start check"}
           </button>
         </div>

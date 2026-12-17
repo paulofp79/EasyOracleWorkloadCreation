@@ -148,6 +148,22 @@ export interface SchemaSizes {
   pdbs: Record<string, { total_gb: number; schemas: { schema_user: string; gb: number }[] }>;
 }
 
+// What a Swingbench workload needs in each PDB (backend/app/workloads.py).
+export interface Requirements {
+  label: string; family: string; schema: string; objects: string[]; optional: string[]; data_table: string;
+  setup: string; setup_sql: string | null;
+}
+
+export interface WorkloadInfo {
+  id: string; label: string; config: string; family: "soe" | "stresstest" | "schema"; user: string;
+  objects: string[]; optional: string[]; data_table: string; setup: string; notes: string[];
+  status: "ready" | "unsupported"; reason: string; setup_sql: string | null;
+  path: string; present: boolean; xml_user: string | null; short_names: string[]; xml_error: string | null;
+  xml_matches: boolean | null;
+}
+
+export interface WorkloadCatalog { workloads: WorkloadInfo[]; bin_dir: string; wizards: string[] }
+
 export interface Plan {
   type: string;
   pdbs: string[];
@@ -173,6 +189,7 @@ export interface Plan {
   login_user?: string;
   run_as_user?: string | null;
   run_as_sql?: string | null;
+  requirements?: Requirements;
   tablespace?: string;
   schemas?: string[];
   pdb_count?: number;
@@ -280,6 +297,7 @@ export const api = {
   updateProfile: (id: number, name: string, params: Params) => request<Profile>("PUT", `/api/profiles/${id}`, { name, params }),
   activateProfile: (id: number) => request<Profile>("POST", `/api/profiles/${id}/activate`),
   deleteProfile: (id: number) => request<void>("DELETE", `/api/profiles/${id}`),
+  workloads: () => request<WorkloadCatalog>("GET", "/api/workloads"),
   envCheck: (profileId?: number) =>
     request<EnvCheck>("GET", profileId ? `/api/env-check?profile_id=${profileId}` : "/api/env-check"),
   pdbs: (prefix?: string) => request<Inventory>("GET", prefix ? `/api/pdbs?prefix=${encodeURIComponent(prefix)}` : "/api/pdbs"),

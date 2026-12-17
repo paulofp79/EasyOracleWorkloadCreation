@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Simulation-mode stand-in for Swingbench's TPCH_Transactions.xml (no real credentials). -->
+<SwingBenchConfiguration xmlns="http://www.dominicgiles.com/swingbench/config">
+    <Name>TPC-H Transactions</Name>
+    <Comment>Simulation</Comment>
+    <Connection>
+        <UserName>tpch</UserName>
+        <Password></Password>
+        <ConnectString>sim</ConnectString>
+        <DriverType>Oracle jdbc Driver</DriverType>
+    </Connection>
+    <Load>
+        <NumberOfUsers>4</NumberOfUsers>
+        <TransactionList>
+            <Transaction>
+                <Id>New Customer</Id>
+                <ShortName>NC</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.tpchtransactions.TPCHNewCustomer</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>New Order</Id>
+                <ShortName>NO</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.tpchtransactions.TPCHNewOrder</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>Find Order</Id>
+                <ShortName>FO</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.tpchtransactions.TPCHFindOrder</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+        </TransactionList>
+    </Load>
+</SwingBenchConfiguration>

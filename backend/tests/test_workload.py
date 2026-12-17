@@ -263,12 +263,12 @@ def test_stress_plan_checks_config_and_disabled_names(client):
     assert bad_di["blocked"]
     assert any("SQ,WQ,WA are not in Stress_Test.xml (it has I,S,U,D)" in w for w in bad_di["warnings"])
     mismatch = plan(benchmark="soe", config_xml=stress_params(client)["config_xml"], disable_txns="")
-    assert mismatch["blocked"] and any("is a Stress Test config, but the benchmark is Order Entry" in w
+    assert mismatch["blocked"] and any("is a Stress Test config, but the workload is Order Entry" in w
                                        for w in mismatch["warnings"])
     soe = plan()
     assert not soe["blocked"] and soe["benchmark"] == "soe"
     assert not any("stressTestTable" in w for w in soe["warnings"])
-    assert client.post("/api/runs", json={"type": "workload", "params": {"first": 1, "last": 2, "benchmark": "tpcc"},
+    assert client.post("/api/runs", json={"type": "workload", "params": {"first": 1, "last": 2, "benchmark": "tpcc_nope"},
                                           "dry_run": True}).status_code == 422
 
 

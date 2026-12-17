@@ -230,12 +230,11 @@ def cdb_connect(v: Any) -> str:
     return v
 
 
-BENCHMARKS = ("soe", "stresstest")
-
-
 def benchmark(v: Any) -> str:
-    if v not in BENCHMARKS:
-        raise RuleError("must be soe or stresstest")
+    """A workload of the catalog that can run here (workloads.READY_IDS)."""
+    from .workloads import READY_IDS
+    if not isinstance(v, str) or v not in READY_IDS:
+        raise RuleError("must be a supported Swingbench workload (" + ", ".join(READY_IDS) + ")")
     return v
 
 

@@ -3,6 +3,11 @@
 
 export type Rule = (v: unknown) => string | null;
 
+// Swingbench workloads that can run (backend/app/workloads.py READY_IDS, same order).
+export const WORKLOAD_IDS = ["soe", "soe_v1", "soe_client", "soe_client_ac", "stresstest", "saleshistory",
+  "tpch_like", "tpch_tx", "tpcds_like", "tpcds_tx", "tpcc", "json", "json_social", "moviestream",
+  "callingcircle", "sp_stubs"];
+
 const isNum = (v: unknown): v is number => typeof v === "number";
 
 function text(v: unknown): string | null {
@@ -46,7 +51,7 @@ export const RULES: Record<string, Rule> = {
       || x.split(":")[0].endsWith("_000"));
     return bad === undefined ? null : `${JSON.stringify(bad)} is not an entry like PDBPP_001:SOE or PDBPP_001:BATCH1_SOE`;
   },
-  benchmark: (v) => (v === "soe" || v === "stresstest" ? null : "must be soe or stresstest"),
+  benchmark: (v) => (typeof v === "string" && WORKLOAD_IDS.includes(v) ? null : "must be a supported Swingbench workload"),
   cdb_connect: (v) => (v === "local" || v === "remote" ? null : "must be local or remote"),
   cdb_service: (v) => (v == null ? null : re(/^[A-Za-z0-9._-]*$/, "may contain only letters, digits, '.', '_' and '-'")(v)),
   existing_action: (v) => (v === "drop" || v === "skip" || v === "abort" ? null : "must be drop, skip or abort"),

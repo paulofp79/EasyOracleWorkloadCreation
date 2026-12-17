@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .sqlbuild import (PDB_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN, SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN,
+from .sqlbuild import (PDB_TOKEN, SB_INVALID_TOKEN, SB_MISSING_TOKEN, SB_ROWS_TOKEN, SEG_OPEN_TOKEN, SEG_TOKEN,
+                       SOE_CHECK_TOKEN, SOE_IDS_ERR_TOKEN, SOE_IDS_TOKEN,
                        SOE_RESOLVE_TOKEN, SRC_ERR_TOKEN, SRC_FN_TOKEN, SRC_INFO_TOKEN, SRC_TOKEN)
 
 ORA_LINE = re.compile(r"(ORA|TNS|SP2)-[0-9]+")
@@ -90,6 +91,46 @@ def parse_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, t
         return CheckResult("FAIL", f"timed out after {timeout_s}s")
     reason = first_error(output) or f"no output from sqlplus (exit code {exit_code})"
     return CheckResult("FAIL", _clean(reason))
+
+
+def parse_schema_check(pdb: str, output: str, exit_code: int | None, timed_out: bool, timeout_s: int,
+                       user: str, label: str, required: list[str] | tuple[str, ...],
+                       optional: list[str] | tuple[str, ...] = (), data_table: str = "",
+                       setup: str = "") -> CheckResult:
+    """Decision for sqlbuild.schema_check_sql: FAIL when a required object is missing or does not compile;
+    a warning when an optional object is missing or the data table is empty."""
+    lines = output.splitlines()
+    line = next((ln for ln in lines if ln.startswith(SOE_CHECK_TOKEN)), None)
+    if line is None:
+        if timed_out or exit_code in TIMEOUT_CODES:
+            return CheckResult("FAIL", f"timed out after {timeout_s}s")
+        reason = first_error(output) or f"no output from sqlplus (exit code {exit_code})"
+        return CheckResult("FAIL", _clean(reason))
+    parts = line.split("|") + ["", "", ""]
+    con, inst = (re.sub(r"\s", "", x) for x in parts[1:3])
+    if con.upper() != pdb.upper():
+        return CheckResult("FAIL", _clean(f"connected to container {con}, expected {pdb}"))
+    missing = [ln[len(SB_MISSING_TOKEN):].strip() for ln in lines if ln.startswith(SB_MISSING_TOKEN)]
+    invalid = [ln[len(SB_INVALID_TOKEN):].strip() for ln in lines if ln.startswith(SB_INVALID_TOKEN)]
+    req = {x.upper() for x in required}
+    missing_req = [m for m in missing if m.upper() in req]
+    missing_opt = [m for m in missing if m.upper() not in req]
+    if missing_req:
+        shown = ", ".join(missing_req[:6]) + (f" and {len(missing_req) - 6} more" if len(missing_req) > 6 else "")
+        how = f"; create it with {setup}" if setup else ""
+        return CheckResult("FAIL", _clean(f"{label}: {user} lacks {len(missing_req)}/{len(req)} objects ({shown}){how}"))
+    if invalid:
+        return CheckResult("FAIL", _clean(f"{label}: invalid in {user}: {', '.join(invalid[:4])} (recompile it)"))
+    warnings = []
+    if missing_opt:
+        warnings.append(f"{', '.join(missing_opt)} not in {user} (only some modes use it)")
+    if data_table:
+        rows = next((ln[len(SB_ROWS_TOKEN):].strip() for ln in lines if ln.startswith(SB_ROWS_TOKEN)), None)
+        if rows == "0":
+            warnings.append(f"{data_table} is empty: the {label} schema has no data loaded")
+        elif rows is not None and rows != "1":
+            warnings.append(f"could not read {data_table}: {rows[4:] or rows}")
+    return CheckResult("OK", _clean(inst), inst, warning=_clean("; ".join(warnings)) if warnings else None)
 
 
 SPARSE_IDS_WARN_PCT = 5.0       # warn when more than this share of the customer ID range has no row

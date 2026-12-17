@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Simulation-mode stand-in for Swingbench's TPCDS_Transactions.xml (no real credentials). -->
+<SwingBenchConfiguration xmlns="http://www.dominicgiles.com/swingbench/config">
+    <Name>TPC-DS Transactions</Name>
+    <Comment>Simulation</Comment>
+    <Connection>
+        <UserName>tpcds</UserName>
+        <Password></Password>
+        <ConnectString>sim</ConnectString>
+        <DriverType>Oracle jdbc Driver</DriverType>
+    </Connection>
+    <Load>
+        <NumberOfUsers>4</NumberOfUsers>
+        <TransactionList>
+            <Transaction>
+                <Id>New Store Sales</Id>
+                <ShortName>NSS</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.tpcdstransactions.NewStoreSales</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+            <Transaction>
+                <Id>New Web Sales</Id>
+                <ShortName>NWS</ShortName>
+                <ClassName>com.dom.benchmarking.swingbench.benchmarks.tpcdstransactions.NewWebSales</ClassName>
+                <Weight>10</Weight>
+                <Enabled>true</Enabled>
+            </Transaction>
+        </TransactionList>
+    </Load>
+</SwingBenchConfiguration>

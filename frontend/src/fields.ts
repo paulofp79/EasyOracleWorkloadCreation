@@ -39,8 +39,8 @@ export const FIELD_UI: Record<string, FieldUi> = {
   users: { label: "Users per PDB (-uc)", group: "Workload" },
   runtime: { label: "Runtime (-rt)", group: "Workload", hint: "HH:MM" },
   charbench_path: { label: "charbench path", group: "Workload" },
-  benchmark: { label: "Benchmark", group: "Workload", hint: "Default benchmark on Run workload and Check connections" },
-  config_xml: { label: "Order Entry config XML (-c)", group: "Workload" },
+  benchmark: { label: "Workload", group: "Workload", hint: "Default Swingbench workload on Run workload and Check connections" },
+  config_xml: { label: "Order Entry config XML (-c)", group: "Workload", hint: "The other workloads use the XML of the same name in this directory" },
   disable_txns: { label: "Order Entry disabled transactions (-di)", group: "Workload", hint: "Empty = none" },
   stress_config_xml: { label: "Stress Test config XML (-c)", group: "Workload" },
   stress_disable_txns: { label: "Stress Test disabled transactions (-di)", group: "Workload", hint: "Names from the XML: I,S,U,D; empty = none" },
@@ -158,6 +158,9 @@ export const FIELD_INFO: Record<string, string> = {
     + "(ADMINISTER KEY MANAGEMENT SET KEY). Used for this run only, never stored.",
   soe_password_check: "Password of the SOE schema user in the PDBs, used to log in to each one. Kept in server "
     + "memory for this run only and passed to sqlplus on standard input.",
+  workload_schema: "Database user that owns the workload's tables (Sales History: SH, TPC-H: TPCH, ...). It is "
+    + "filled from the UserName in the config XML. charbench and the connection check log in as this user, so "
+    + "the password below is this user's.",
   soe_password_workload: "Password of the user that logs in to the PDBs (the SOE schema user, or the Run as "
     + "user when one is set), used for the connection check and by charbench. Kept for this run only and masked "
     + "in every log.",

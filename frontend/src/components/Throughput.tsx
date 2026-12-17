@@ -3,7 +3,6 @@ import type { Stats } from "../api/client";
 import { useStats } from "../hooks/useStats";
 import { clock, column, fmtNum, mean } from "../lib/chart";
 import { Kpi, Kpis } from "./Kpi";
-import LineChart from "./LineChart";
 import StackChart, { type Layer } from "./StackChart";
 
 type Metric = "tps" | "tpm" | "users" | "errors";
@@ -80,6 +79,12 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
   const overlay = useMemo(() => metric === "tps"
     ? { label: "1-min average", values: trailingMean(column(columns, points, "tps"), 60).slice(points.length - shown.length) }
     : undefined, [metric, columns, points, shown.length]);
+  // One colour per transaction (its place in charbench's header, so it never changes); each its own ms scale,
+  // labelled at the top, so a fast transaction's trend is not flattened by a slow one.
+  const respLayers: Layer[] = useMemo(() => resp.map((n) => {
+    const k = stats.names.indexOf(n);
+    return { key: n, label: n, color: k < SLOTS ? `var(--s${k + 1})` : "var(--other)", values: col(n).map((p) => p[1]) };
+  }), [resp.join(), stats.names, shown]);   // eslint-disable-line react-hooks/exhaustive-deps
   const values = col(metric).map((p) => p[1]);
   const busy = values.filter((v) => v > 0);
   const meta = [
@@ -124,13 +129,8 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
             <h3>{m.title}</h3>
             <span className="sub">{meta}</span>
           </div>
-          {metric === "errors" ? (
-            <LineChart data={col(metric)} label={m.label} offset={off} domain={domain} height={compact ? 150 : 210}
-                       kind="bars" color="var(--critical)" />
-          ) : (
-            <StackChart t={t} layers={layers} overlay={overlay} unit={UNITS[metric]} label={m.title} offset={off}
-                        domain={domain} height={compact ? 170 : 240} />
-          )}
+          <StackChart t={t} layers={layers} overlay={overlay} unit={UNITS[metric]} label={m.title} offset={off}
+                      domain={domain} height={compact ? 190 : 240} />
           {resp.length > 0 && (
             <>
               <div className="chart-head" style={{ marginTop: 14 }}>
@@ -138,20 +138,19 @@ function Body({ stats, compact, pdb, metric, setMetric, win, setWin, table, setT
                 <span className="sub">ms{pdb ? "" : " · weighted by each PDB's TPS"}</span>
               </div>
               <div className="multiples">
-                {resp.map((n) => {
-                  const series = col(n);
-                  const latest = series.length ? series[series.length - 1][1] : 0;
-                  return (
-                    <div key={n} className="multiple">
-                      <div className="multiple-head">
-                        <span title={stats.labels[n] ?? n}><strong>{n}</strong> <span className="muted">{stats.labels[n] ?? ""}</span></span>
-                        <span className="mono">{fmtNum(latest)} ms</span>
-                      </div>
-                      <LineChart data={series} label={`${n} response time`} unit=" ms" offset={off} domain={domain}
-                                 height={56} compact />
+                {respLayers.map((l) => (
+                  <div key={l.key} className="multiple">
+                    <div className="multiple-head">
+                      <span title={stats.labels[l.key] ?? l.key}>
+                        <i className="dot" style={{ background: l.color }} /><strong>{l.key}</strong>{" "}
+                        <span className="muted">{stats.labels[l.key] ?? ""}</span>
+                      </span>
+                      <span className="mono">{fmtNum(l.values[l.values.length - 1] ?? 0)} ms</span>
                     </div>
-                  );
-                })}
+                    <StackChart t={t} layers={[l]} unit="ms" suffix=" ms" label={`${l.key} response time`} offset={off}
+                                domain={domain} height={72} mini />
+                  </div>
+                ))}
               </div>
               {idle.length > 0 && <p className="muted small">No transactions of {idle.join(", ")} (disabled in this run).</p>}
             </>
@@ -196,8 +195,8 @@ function chartLayers(stats: Stats, shown: number[][], metric: Metric, wholeRun: 
     return layers;
   }
   const i = stats.columns.indexOf(metric);
-  return [{ key: metric, label: METRICS.find((x) => x.key === metric)!.label, color: "var(--s1)",
-            values: shown.map((p) => p[i] ?? 0) }];
+  return [{ key: metric, label: METRICS.find((x) => x.key === metric)!.label,
+            color: metric === "errors" ? "var(--critical)" : "var(--s1)", values: shown.map((p) => p[i] ?? 0) }];
 }
 
 function StatsTable({ stats, names }: { stats: Stats; names: string[] }) {

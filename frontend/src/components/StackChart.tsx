@@ -8,7 +8,8 @@ export interface Layer {
   values: number[];             // one value per entry of `t`
 }
 
-const M = { top: 22, right: 12, bottom: 22, left: 46 };
+const FULL = { top: 22, right: 12, bottom: 22, left: 46 };
+const MINI = { top: 6, right: 4, bottom: 4, left: 34 };
 const GAP_S = 5;                // a sample more than this many seconds after the previous one starts a new run
 
 /**
@@ -16,11 +17,16 @@ const GAP_S = 5;                // a sample more than this many seconds after th
  * thin surface line, a legend of dots above the plot (click to hide or show a layer), the unit over the y axis
  * and an optional dashed `overlay` line in the text colour, on the same axis. Hover or arrow keys move a
  * crosshair; the tooltip lists every layer, the total and the overlay.
+ *
+ * `mini` draws a small multiple: no legend, unit or time axis, and only the top of the y axis labelled. `suffix`
+ * follows values in the tooltip.
  */
-export default function StackChart({ t, layers, overlay, unit, label, offset, domain, height = 230 }: {
+export default function StackChart({ t, layers, overlay, unit, label, offset, domain, height = 230, mini = false,
+  suffix = "" }: {
   t: number[]; layers: Layer[]; overlay?: { label: string; values: number[] }; unit: string; label: string;
-  offset: number; domain?: [number, number]; height?: number;
+  offset: number; domain?: [number, number]; height?: number; mini?: boolean; suffix?: string;
 }) {
+  const M = mini ? MINI : FULL;
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
@@ -134,7 +140,8 @@ export default function StackChart({ t, layers, overlay, unit, label, offset, do
     return n;
   });
 
-  const ticks = timeTicks(t0, t1, offset, Math.max(2, Math.floor(w / 95)));
+  const ticks = mini ? [] : timeTicks(t0, t1, offset, Math.max(2, Math.floor(w / 95)));
+  const yTicks = mini ? [0, ymax.max] : ymax.ticks;
   const total = (i: number) => shown.reduce((s, l) => s + (l.values[i] ?? 0), 0);
   const hx = hover !== null ? x(t[hover]) : 0;
   const last = t.length - 1;
@@ -142,7 +149,7 @@ export default function StackChart({ t, layers, overlay, unit, label, offset, do
 
   return (
     <div className="stack-chart">
-      {(layers.length > 1 || overlay) && (
+      {!mini && (layers.length > 1 || overlay) && (
         <div className="chart-legend" role="group" aria-label={`${label} series`}>
           {layers.map((l) => (
             <button key={l.key} type="button" className={hidden.has(l.key) ? "off" : ""} aria-pressed={!hidden.has(l.key)}
@@ -157,11 +164,14 @@ export default function StackChart({ t, layers, overlay, unit, label, offset, do
         <svg width={width} height={height} role="img" tabIndex={0}
              aria-label={`${label}: ${t.length} samples${last >= 0 ? `, latest ${fmtNum(total(last))} ${unit} at ${clock(t[last], offset)}` : ""}, peak ${fmtNum(peak)} ${unit}`}
              onPointerMove={onMove} onPointerLeave={() => setHover(null)} onKeyDown={onKey} onBlur={() => setHover(null)}>
-          <text x={2} y={10} className="chart-unit">{unit}</text>
-          {ymax.ticks.map((v) => (
+          {!mini && <text x={2} y={10} className="chart-unit">{unit}</text>}
+          {yTicks.map((v) => (
             <g key={v}>
               <line x1={M.left} x2={M.left + w} y1={y(v)} y2={y(v)} className={v === 0 ? "chart-axis" : "chart-grid"} />
-              <text x={M.left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="chart-tick">{fmtNum(v)}</text>
+              {(!mini || v > 0) && (
+                <text x={M.left - (mini ? 5 : 8)} y={y(v)} dy={mini ? "0.7em" : "0.32em"} textAnchor="end"
+                      className="chart-tick">{fmtNum(v)}</text>
+              )}
             </g>
           ))}
           {ticks.map((v) => (
@@ -172,7 +182,7 @@ export default function StackChart({ t, layers, overlay, unit, label, offset, do
           ))}
           {shown.length > 0 && (
             <path d={linePath(drawn.tops[shown.length - 1])} fill="none" stroke={shown[shown.length - 1].color}
-                  className={`stack-edge${shown.length === 1 ? " single" : ""}`} />
+                  className="stack-edge" />
           )}
           {overlay && <path d={linePath(drawn.over)} fill="none" className="chart-overlay" />}
           {hover !== null && (
@@ -180,25 +190,25 @@ export default function StackChart({ t, layers, overlay, unit, label, offset, do
               <line x1={hx} x2={hx} y1={M.top} y2={M.top + h} className="chart-crosshair" />
               {shown.map((l, k) => {
                 const top = shown.slice(0, k + 1).reduce((s, m) => s + (m.values[hover] ?? 0), 0);
-                return <circle key={l.key} cx={hx} cy={y(top)} r={4} fill={l.color} stroke="var(--surface)" strokeWidth={2} />;
+                return <circle key={l.key} cx={hx} cy={y(top)} r={mini ? 3.5 : 4} fill={l.color} stroke="var(--surface)" strokeWidth={2} />;
               })}
             </g>
           )}
         </svg>
         {hover !== null && (
-          <div className="chart-tip stack-tip" role="status"
+          <div className={`chart-tip stack-tip${mini ? " mini" : ""}`} role="status"
                style={{ left: tipLeft ? undefined : hx + 12, right: tipLeft ? width - hx + 12 : undefined, top: M.top }}>
             <div className="tip-time mono">{clock(t[hover], offset, true)}</div>
             {[...shown].reverse().map((l) => (
               <div key={l.key} className="tip-row"><i className="dot" style={{ background: l.color }} />
-                <span className="tip-label">{l.label}</span><strong>{fmtNum(l.values[hover] ?? 0)}</strong></div>
+                <span className="tip-label">{l.label}</span><strong>{fmtNum(l.values[hover] ?? 0)}{suffix}</strong></div>
             ))}
             {shown.length > 1 && (
-              <div className="tip-row tip-total"><span className="tip-label">Total</span><strong>{fmtNum(total(hover))}</strong></div>
+              <div className="tip-row tip-total"><span className="tip-label">Total</span><strong>{fmtNum(total(hover))}{suffix}</strong></div>
             )}
             {overlay && (
               <div className="tip-row"><i className="dash" /><span className="tip-label">{overlay.label}</span>
-                <strong>{fmtNum(overlay.values[hover] ?? 0)}</strong></div>
+                <strong>{fmtNum(overlay.values[hover] ?? 0)}{suffix}</strong></div>
             )}
           </div>
         )}

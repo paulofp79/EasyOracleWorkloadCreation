@@ -158,6 +158,7 @@ export interface Plan {
   drop_token?: string | null;
   include_datafiles?: boolean;
   to_create?: number;
+  parallel?: number;
   sql_preview?: string;
   blocked?: boolean;
   already_loaded?: string[];

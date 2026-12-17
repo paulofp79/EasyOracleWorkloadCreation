@@ -45,7 +45,7 @@ Primary user: an Oracle DBA / performance engineer (expert in Oracle RAC, Exadat
 ### C. Create PDBs
 - Inputs: prefix, first, last, PDB admin password, RAC yes/no, **Use TDE wallet yes/no** (when no, skip every TDE step; when yes, wallet password required).
 - Before creating anything, list which PDBs of the range already exist and ask what to do: **Drop and recreate** (type-to-confirm, shows the exact list and "including datafiles"), **Skip existing**, or **Abort**.
-- Creation is sequential (one PDB at a time), exactly as the script; show per-PDB progress and elapsed time. Stop on first failure (show the SQL*Plus output tail).
+- Creation is sequential (one PDB at a time) by default, exactly as the script; "PDBs at the same time" (profile field `create_parallel`, default 1) runs a sliding window of parallel creates. Show per-PDB progress and elapsed time. Stop on first failure: no new PDB starts, running ones finish (show the SQL*Plus output tail).
 
 ### D. Load Swingbench SOE schema
 - Inputs: first, last, prefix, scale, threads (`-tc`), tablespace, parallel loaders, keep-going, force, SOE and SYS passwords, connection settings.

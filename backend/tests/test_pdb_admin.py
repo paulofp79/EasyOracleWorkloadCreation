@@ -98,6 +98,43 @@ def test_create_failure_stops_sequence(sim_settings):
                                                                          "not_started"]
 
 
+def test_create_in_parallel(sim_settings):
+    scenario(sim_settings, delays={"create_pdb": 0.5})
+    with TestClient(create_app(sim_settings)) as c:
+        p = plan(c, "create", {"first": 41, "last": 46, "use_wallet": False, "parallel": 3})
+        assert p["parallel"] == 3 and "3 PDBs at a time" in p["equivalent_command"]
+        rid = c.post("/api/runs", json={"type": "create", "params": {"first": 41, "last": 46, "use_wallet": False,
+                                                                     "parallel": 3},
+                                        "secrets": {"pdb_admin_password": ADMIN}}).json()["run_id"]
+        peak, deadline = 0, time.time() + 10
+        while time.time() < deadline:
+            run_ = c.get(f"/api/runs/{rid}").json()
+            peak = max(peak, run_["counts"].get("running", 0))
+            if run_["status"] not in ("queued", "running"):
+                break
+            time.sleep(0.05)
+        r = wait(c, rid)
+    assert r["status"] == "ok" and r["summary"]["created"] == 6
+    assert peak == 3
+
+
+def test_create_parallel_defaults_to_one(client):
+    p = plan(client, "create", {"first": 41, "last": 42, "use_wallet": False})
+    assert p["parallel"] == 1 and "at a time" not in p["equivalent_command"]
+
+
+def test_parallel_create_failure_starts_no_more(sim_settings):
+    scenario(sim_settings, pdb_scenarios={"PDBPP_041": {"create": "fail"}}, delays={"create_pdb": 0.3})
+    with TestClient(create_app(sim_settings)) as c:
+        r = run(c, "create", {"first": 41, "last": 46, "use_wallet": False, "parallel": 2})
+        it = items(c, r["id"])
+    assert r["status"] == "failed" and "PDBPP_041" in r["message"]
+    states = [it[f"PDBPP_{i:03d}"]["state"] for i in range(41, 47)]
+    assert states[0] == "failed" and states[1] == "ok"           # the one already running finishes
+    # 043 may have taken 042's slot if 042 finished just before 041 failed; nothing starts after the failure
+    assert states[2] in ("ok", "not_started") and set(states[3:]) == {"not_started"}
+
+
 def test_existing_pdbs_need_a_decision(client):
     before = con_uids(client)
     p = plan(client, "create", {"first": 38, "last": 42, "use_wallet": False})

@@ -335,6 +335,7 @@ PROFILE_FIELDS: dict[str, tuple[str, Any]] = {
     "schema_prefix": ("schema_prefix", ""),
     "create_first": ("pdb_number", 1),
     "create_last": ("pdb_number", 250),
+    "create_parallel": ("positive_int", 1),
     "load_first": ("pdb_number", 222),
     "load_last": ("pdb_number", 250),
     "workload_first": ("pdb_number", 1),

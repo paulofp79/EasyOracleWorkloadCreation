@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from .. import charbench_stats as cbs
+from .. import failures
 from .. import validators as v
 from ..engine.events import sse
 from ..db import utcnow
@@ -403,6 +404,20 @@ async def item_stats(run_id: str, pdb: str, request: Request, after: int | None 
         view = ps.view(after)
     return {**view, "labels": {k: cbs.TXN_LABELS.get(k, k) for k in view["names"]},
             "available": run["type"] == "workload", "live": live, "utc_offset_s": cbs.utc_offset_s()}
+
+
+@router.get("/{run_id}/items/{pdb}/failures")
+async def item_failures(run_id: str, pdb: str, request: Request):
+    """Details of one PDB's failed transactions: per transaction type (result file), when (per-second
+    table) and the error text of the charbench log. Read from disk, so older runs have them too."""
+    run, _ = _log_files(request, run_id, pdb)
+    if run["type"] != "workload" or not run["run_dir"]:
+        raise HTTPException(404, "only workload runs have failed transactions")
+    item = db(request).get_item(run_id, pdb) or {}
+    start = item.get("started_at")
+    ref = cbs.datetime.fromisoformat(start).timestamp() if start else 0.0
+    out = await run_in_threadpool(failures.failure_details, Path(run["run_dir"]), pdb, ref)
+    return {**out, "live": run_id in manager(request).active, "utc_offset_s": cbs.utc_offset_s()}
 
 
 @router.get("/{run_id}/log")

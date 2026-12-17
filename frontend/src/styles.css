@@ -456,3 +456,7 @@ legend .info-tip { margin-left: 2px; position: relative; top: -1px; }
 .field-check { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; padding-top: 1.3rem; }
 .field-check label { padding-top: 0; }
 .field-check > small { flex-basis: 100%; }
+.failures { display: flex; flex-direction: column; gap: 6px; }
+.failures p { margin: 0; }
+.failures h3 { margin: 6px 0 0; font-size: 13px; }
+.failures h3 .sub { color: var(--ink-2); font-weight: 400; font-size: 12px; }

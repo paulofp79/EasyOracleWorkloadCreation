@@ -224,6 +224,25 @@ export interface AppUser { username: string; role: Role; created_at: string; upd
 export interface UserList { users: AppUser[]; admins: number }
 
 /** Per-second charbench figures: `points` rows follow `columns` (t is epoch seconds). */
+export type FailurePhase = "logon" | "run" | "end";
+export interface FailureDetails {
+  pdb: string;
+  failed: number;
+  transactions: number;
+  names: Record<string, string>;
+  by_transaction: { name: string; short: string | null; failed: number; transactions: number | null }[];
+  result_texts: string[];
+  result_read: boolean;
+  when: {
+    rows: { t: number; errors: number; users: number; users_max: number; tps: number; phase: FailurePhase }[];
+    more: number; phases: Partial<Record<FailurePhase, number>>; first_t: number | null; last_t: number | null;
+  };
+  log: { blocks: { line: number; text: string[] }[]; error_lines: number; suppressed: boolean; truncated: boolean };
+  notes: string[];
+  live: boolean;
+  utc_offset_s: number;
+}
+
 export interface Stats {
   available: boolean;
   live: boolean;
@@ -302,5 +321,7 @@ export const api = {
       "GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/log?file=${file}&tail=${tail}`),
   runLog: (id: string) => request<{ lines: string[] }>("GET", `/api/runs/${id}/log?tail=1000`),
   /** path: /api/runs/{id}/stats or /api/runs/{id}/items/{pdb}/stats */
+  failures: (id: string, pdb: string) =>
+    request<FailureDetails>("GET", `/api/runs/${id}/items/${encodeURIComponent(pdb)}/failures`),
   stats: (path: string, after?: number) => request<Stats>("GET", after != null ? `${path}?after=${after}` : path),
 };
